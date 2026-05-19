@@ -1,0 +1,3 @@
+# RAG/embedding dependencies (optional — only needed for DB-RAG task 012)
+faiss-cpu>=1.7
+sentence-transformers>=2.6

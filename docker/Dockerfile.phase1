@@ -1,0 +1,38 @@
+FROM python:3.11-slim
+
+LABEL description="IHCS Phase 1 Training Pipeline — dev/smoke-test only"
+LABEL safety="no-plc-writes"
+
+WORKDIR /app
+
+# System dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY docker/requirements/phase1.txt /tmp/phase1.txt
+COPY docker/requirements/rl.txt /tmp/rl.txt
+COPY docker/requirements/dev.txt /tmp/dev.txt
+RUN pip install --no-cache-dir -r /tmp/phase1.txt \
+    && pip install --no-cache-dir -r /tmp/rl.txt \
+    && pip install --no-cache-dir -r /tmp/dev.txt
+
+# Copy source (not data/artifacts — see .dockerignore)
+COPY Phase_1_PC_Training/ /app/Phase_1_PC_Training/
+COPY shared/ /app/shared/
+COPY CLAUDE.md /app/CLAUDE.md
+
+# Create data directories (will be populated at runtime)
+RUN mkdir -p /app/Phase_1_PC_Training/data/raw \
+             /app/Phase_1_PC_Training/data/historian \
+             /app/Phase_1_PC_Training/data/processed \
+             /app/Phase_1_PC_Training/artifacts \
+             /app/Phase_1_PC_Training/reports
+
+COPY docker/entrypoints/phase1.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["python", "-m", "pytest", "Phase_1_PC_Training/tests", "-v"]

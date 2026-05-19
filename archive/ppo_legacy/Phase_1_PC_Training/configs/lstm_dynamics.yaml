@@ -1,0 +1,38 @@
+# lstm_dynamics.yaml — IHCS LSTM Dynamics Model Config
+
+model:
+  name: lstm_dynamics
+  input_size: 7          # number of input features
+  hidden_size: 128       # increased from 64 for GPU capacity
+  num_layers: 2
+  dropout: 0.3           # increased from 0.1 to reduce overfitting
+  output_size: 7         # predict next step of all features
+
+training:
+  epochs: 200            # more epochs — early stopping handles actual cutoff
+  batch_size: 256        # larger batch for GPU throughput
+  learning_rate: 0.001
+  weight_decay: 0.0001   # L2 regularization applied to Adam
+  clip_grad_norm: 1.0
+  early_stopping_patience: 20   # restore best weights at stop
+  lr_scheduler: plateau  # ReduceLROnPlateau: halves LR when val stagnates
+  min_lr: 1.0e-6
+
+gpu:
+  device: auto           # auto = cuda if available, else cpu
+  mixed_precision: true  # torch.cuda.amp — ~2x speedup on GPU
+  dataloader_workers: 4  # parallel data loading (set 0 on CPU-only)
+  pin_memory: true       # faster CPU→GPU transfers
+
+paths:
+  train_windows: Phase_1_PC_Training/data/processed/train_windows.npz
+  val_windows: Phase_1_PC_Training/data/processed/val_windows.npz
+  feature_list: Phase_1_PC_Training/data/processed/feature_list.json
+  output_dir: Phase_1_PC_Training/models/lstm_dynamics
+
+smoke_test:
+  enabled: true          # use tiny synthetic dataset if real data absent
+  n_samples: 200
+  window_size: 20
+  n_features: 7
+  epochs: 2

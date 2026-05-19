@@ -1,0 +1,4 @@
+# Phase 2 runtime dependencies (lightweight — targets Raspberry Pi)
+numpy>=1.24
+onnxruntime>=1.17
+pyyaml>=6.0

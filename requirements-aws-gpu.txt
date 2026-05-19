@@ -1,0 +1,31 @@
+# requirements-aws-gpu.txt
+# AWS GPU instance (p3/g4dn/g5) — Python 3.11+
+#
+# Setup:
+#   conda create -n ihcs python=3.11 -y && conda activate ihcs
+#   pip install -r requirements-aws-gpu.txt
+#
+# PyTorch with CUDA 12.1 (adjust cuda version to match your AMI):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+
+# ── Core ML ────────────────────────────────────────────────────────────────────
+torch>=2.1.0                  # CUDA AMP + onnx dynamo=False support
+onnx>=1.15.0
+onnxruntime-gpu>=1.17.0       # GPU inference (Raspberry Pi uses onnxruntime-cpu)
+numpy>=1.26.0
+
+# ── Reinforcement Learning ──────────────────────────────────────────────────────
+stable-baselines3>=2.2.0
+gymnasium>=0.29.0
+
+# ── Data pipeline ───────────────────────────────────────────────────────────────
+pandas>=2.1.0
+pyyaml>=6.0
+scipy>=1.11.0
+
+# ── Experiment tracking ─────────────────────────────────────────────────────────
+tensorboard>=2.15.0           # SB3 tensorboard logging
+
+# ── Testing ─────────────────────────────────────────────────────────────────────
+pytest>=7.4.0
+pytest-timeout>=2.2.0

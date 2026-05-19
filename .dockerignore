@@ -1,0 +1,62 @@
+# Generated data
+Phase_1_PC_Training/data/raw/
+Phase_1_PC_Training/data/historian/
+Phase_1_PC_Training/data/processed/
+Phase_1_PC_Training/data/external/
+
+# Artifacts and reports
+Phase_1_PC_Training/artifacts/
+Phase_1_PC_Training/reports/
+
+# Model binaries
+*.onnx
+*.tflite
+*.pt
+*.pth
+*.pkl
+*.npy
+*.npz
+*.tar.gz
+
+# RAG indexes
+knowledge/processed/
+knowledge/indexes/
+
+# Phase 2 models
+Phase_2_RaspberryPi_Deployment/models/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+
+# Env
+.env
+.env.*
+
+# Git
+.git/

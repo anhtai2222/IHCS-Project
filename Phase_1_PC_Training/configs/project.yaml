@@ -1,0 +1,23 @@
+# project.yaml — IHCS Project-Level Configuration
+
+project:
+  name: IHCS
+  version: "0.1.0"
+
+paths:
+  historian_db: Phase_1_PC_Training/data/historian/ihcs.sqlite
+  raw_data_dir: Phase_1_PC_Training/data/raw
+  processed_dir: Phase_1_PC_Training/data/processed
+  artifacts_dir: Phase_1_PC_Training/artifacts
+  reports_dir: Phase_1_PC_Training/reports
+
+configs:
+  system_parameters: Phase_1_PC_Training/configs/system_parameters.yaml
+  plc_tag_mapping: Phase_1_PC_Training/configs/plc_tag_mapping.yaml
+  signal_registry: Phase_1_PC_Training/configs/signal_registry.yaml
+
+derive_signals:
+  # Quality threshold: only derive from samples at or above this quality
+  min_input_quality: 1
+  # How to handle missing first-sample delta values
+  delta_first_sample: 0.0  # Set to null to use NaN

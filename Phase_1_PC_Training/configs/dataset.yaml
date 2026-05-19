@@ -1,0 +1,38 @@
+# dataset.yaml — IHCS ML Dataset Build Configuration
+
+paths:
+  historian_db: Phase_1_PC_Training/data/historian/ihcs.sqlite
+  timeseries_csv: Phase_1_PC_Training/data/processed/timeseries_wide.csv
+  output_dir: Phase_1_PC_Training/data/processed
+
+preprocessing:
+  # Resample to uniform interval. Set to null to skip (use raw timestamps).
+  resample_period_ms: 1000   # 1000 ms = 1 Hz, matches sample_plc_01.csv
+  # Maximum gap to forward-fill (in ms). Gaps larger than this become NaN.
+  max_fill_gap_ms: 5000
+  # Minimum quality to include (samples below are dropped before windowing)
+  min_quality: 1
+
+split:
+  train_frac: 0.70
+  val_frac: 0.15
+  test_frac: 0.15
+  # Split by time order (no shuffling — prevents leakage)
+  shuffle: false
+
+window:
+  window_size: 50       # Number of timesteps per window
+  stride: 1             # Step between windows
+  # Features used in LSTM windows (must match signal_registry)
+  features:
+    - setpoint_rpm
+    - speed_rpm
+    - tracking_error_rpm
+    - current_a
+    - temp_c
+    - voltage_v
+    - load_torque_est_nm
+
+scaler:
+  # Fitted on train split only
+  method: standard      # standard (z-score) or minmax

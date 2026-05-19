@@ -1,0 +1,27 @@
+# system_parameters.yaml — IHCS Motor/Drive System Parameters
+# Values below are representative for a typical servo conveyor (1.5 kW, 1800 RPM).
+# Replace with actual motor datasheet values before production training.
+
+motor:
+  Kt: 0.65                  # Torque constant (Nm/A) — typical for 1.5 kW servo
+  no_load_current_a: 1.2    # No-load current (A)
+  rated_current_a: 12.0     # Rated current (A)
+  rated_torque_nm: 8.0      # Rated torque (Nm)
+  rated_speed_rpm: 1800.0   # Rated speed (RPM)
+  gear_ratio: 1.0            # Gear ratio — update if gearbox present
+
+safety:
+  max_safe_current_a: 18.0  # Max allowed motor current before safety block (A)
+  max_safe_temp_c: 85.0     # Max allowed motor temperature before safety block (°C)
+  max_pid_output_percent: 100.0
+
+torque_estimation:
+  has_drive_torque: false
+  has_torque_percent: false
+  has_iq_current: false
+  # Fallback: load_torque_est_nm = Kt * max(current_a - no_load_current_a, 0)
+
+# Sampling
+sampling:
+  rate_hz: 1                # 1 Hz (1 sample/second) — matches sample_plc_01.csv
+  resample_period_ms: 1000  # 1000 ms = 1 Hz

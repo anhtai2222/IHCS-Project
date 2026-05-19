@@ -1,0 +1,237 @@
+# =============================================================================
+# IHCS .gitignore
+# Project rule (CLAUDE.md): do NOT commit generated data, SQLite DBs, model
+# binaries, exported artifacts, caches, or vector indexes.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Python
+# -----------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Pip / pyenv
+pip-log.txt
+pip-delete-this-directory.txt
+.python-version
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Test / coverage / type / lint caches
+.pytest_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.cache
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# -----------------------------------------------------------------------------
+# Project data — Phase 1 generated artifacts (CLAUDE.md non-negotiable rule)
+# -----------------------------------------------------------------------------
+# Raw / intermediate / processed datasets
+Phase_1_PC_Training/data/raw/*
+Phase_1_PC_Training/data/historian/*
+Phase_1_PC_Training/data/processed/*
+Phase_1_PC_Training/data/external/*
+Phase_1_PC_Training/data/interim/*
+
+# Trained models (state dicts, ONNX exports, identification outputs)
+Phase_1_PC_Training/models/**
+
+# Exported Raspberry Pi artifact bundles + releases (tarballs)
+Phase_1_PC_Training/artifacts/**
+
+# Generated identification + training reports / experiment logs
+Phase_1_PC_Training/reports/**
+
+# Phase 2 deployed model packages (artifact unpacked onto Pi)
+Phase_2_RaspberryPi_Deployment/models/**
+
+# -----------------------------------------------------------------------------
+# Databases (SQLite historian, any *.db artifacts)
+# -----------------------------------------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# -----------------------------------------------------------------------------
+# Model / array binaries (catch-all — no model weights anywhere in tree)
+# -----------------------------------------------------------------------------
+*.onnx
+*.tflite
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.h5
+*.hdf5
+*.pkl
+*.pickle
+*.joblib
+*.npy
+*.npz
+
+# -----------------------------------------------------------------------------
+# Archives (tar/zip generated for export)
+# -----------------------------------------------------------------------------
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+
+# -----------------------------------------------------------------------------
+# RAG / knowledge layer (generated chunks + vector indexes)
+# -----------------------------------------------------------------------------
+knowledge/processed/**
+knowledge/indexes/**
+*.faiss
+*.index
+
+# -----------------------------------------------------------------------------
+# ML training / experiment tracking outputs
+# -----------------------------------------------------------------------------
+runs/
+tb_logs/
+tensorboard/
+lightning_logs/
+mlruns/
+wandb/
+checkpoints/
+outputs/
+ray_results/
+
+# -----------------------------------------------------------------------------
+# Jupyter
+# -----------------------------------------------------------------------------
+.ipynb_checkpoints/
+*.ipynb
+# (if you ever want to track a specific notebook: `!path/to/file.ipynb`)
+
+# -----------------------------------------------------------------------------
+# Yocto build outputs (Phase 2 image build is hermetic — none of this belongs
+# in git; the recipes themselves under meta-ihcs/ ARE tracked)
+# -----------------------------------------------------------------------------
+Phase_2_RaspberryPi_Deployment/yocto/build/
+Phase_2_RaspberryPi_Deployment/yocto/build-*/
+Phase_2_RaspberryPi_Deployment/yocto/tmp/
+Phase_2_RaspberryPi_Deployment/yocto/sstate-cache/
+Phase_2_RaspberryPi_Deployment/yocto/downloads/
+Phase_2_RaspberryPi_Deployment/yocto/poky/
+Phase_2_RaspberryPi_Deployment/yocto/meta-openembedded/
+Phase_2_RaspberryPi_Deployment/yocto/meta-raspberrypi/
+bitbake.lock
+*.bblock
+
+# -----------------------------------------------------------------------------
+# Docker / Compose local state
+# -----------------------------------------------------------------------------
+.docker/
+docker-compose.override.yaml
+docker-compose.override.yml
+
+# -----------------------------------------------------------------------------
+# Secrets / environment files (NEVER commit)
+# -----------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.crt
+*.p12
+secrets.yaml
+secrets.json
+credentials.json
+
+# -----------------------------------------------------------------------------
+# Editor / IDE
+# -----------------------------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+*.swo
+*.swn
+*~
+.netrwhist
+
+# -----------------------------------------------------------------------------
+# OS detritus
+# -----------------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# -----------------------------------------------------------------------------
+# Logs / tmp
+# -----------------------------------------------------------------------------
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+
+# -----------------------------------------------------------------------------
+# Claude Code local settings (per-user; .tasks/ + CLAUDE.md ARE tracked)
+# -----------------------------------------------------------------------------
+.claude/settings.local.json
+.claude/cache/
+.claude/logs/
+
+# -----------------------------------------------------------------------------
+# Always allow these (override any pattern above)
+# -----------------------------------------------------------------------------
+# Keep empty-directory markers so `mkdir`-style structure persists in git
+!.gitkeep
+!.gitignore
+# Keep checked-in fixtures if you ever explicitly re-add them under data/:
+# (uncomment + commit the fixture by path if needed)
+# !Phase_1_PC_Training/data/raw/sample_plc.csv

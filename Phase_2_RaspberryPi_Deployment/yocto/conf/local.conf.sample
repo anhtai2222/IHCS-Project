@@ -1,0 +1,39 @@
+# local.conf.sample — IHCS Yocto build configuration for Raspberry Pi 4 (walnascar)
+#
+# Copy to ``build/conf/local.conf`` before running ``bitbake ihcs-image``.
+
+MACHINE ??= "raspberrypi4-64"
+DISTRO ?= "poky"
+DISTRO_FEATURES:append = " systemd"
+DISTRO_FEATURES_BACKFILL_CONSIDERED += "sysvinit"
+VIRTUAL-RUNTIME_init_manager = "systemd"
+VIRTUAL-RUNTIME_initscripts = ""
+
+PACKAGE_CLASSES ?= "package_rpm"
+
+# Real-time kernel — PREEMPT_RT applied to the BSP kernel. If this fails on
+# walnascar, fall back by commenting out the next two lines and re-evaluating
+# (record the decision in DECISION_LOG.md).
+PREFERRED_PROVIDER_virtual/kernel = "linux-raspberrypi"
+KERNEL_FEATURES:append = " features/rt/rt.scc"
+
+# Raspberry Pi BSP tuning
+ENABLE_UART = "1"
+RPI_USE_U_BOOT = "0"
+
+# Build acceleration (adjust to host)
+BB_NUMBER_THREADS ?= "${@oe.utils.cpu_count()}"
+PARALLEL_MAKE ?= "-j ${@oe.utils.cpu_count()}"
+
+# Output formats (Pi 4 64-bit boots wic.bz2 directly).
+IMAGE_FSTYPES = "wic.bz2 tar.bz2"
+
+# License acceptance (synaptics-killswitch / commercial bits if any)
+LICENSE_FLAGS_ACCEPTED = "synaptics-killswitch"
+
+# Reduce sstate-cache footprint during dev
+SSTATE_DIR ?= "${TOPDIR}/sstate-cache"
+DL_DIR ?= "${TOPDIR}/downloads"
+TMPDIR ?= "${TOPDIR}/tmp"
+
+CONF_VERSION = "2"

@@ -1,0 +1,61 @@
+# ppo_setpoint.yaml — IHCS PPO Setpoint Advisor Config
+
+ppo:
+  policy_name: ppo_setpoint_advisor
+  mode: advisory_only
+
+observation:
+  features:
+    - setpoint_rpm
+    - speed_rpm
+    - tracking_error_rpm
+    - current_a
+    - temp_c
+    - voltage_v
+    - load_torque_est_nm
+    - pid_output_percent
+
+action:
+  type: delta_setpoint
+  target: setpoint_rpm
+  unit: rpm
+  min_delta: "[TBD]"                 # e.g. -200 (RPM decrease per step)
+  max_delta: "[TBD]"                 # e.g. +200 (RPM increase per step)
+  absolute_min_setpoint: "[TBD]"     # e.g. 0 RPM
+  absolute_max_setpoint: "[TBD]"     # e.g. 3000 RPM
+  rate_limit_per_second: "[TBD]"     # e.g. 500 RPM/s
+
+reward:
+  tracking_error_weight: -1.0
+  current_penalty_weight: -0.3
+  temperature_penalty_weight: -0.5
+  setpoint_change_penalty_weight: -0.2
+  unsafe_state_penalty: -100.0
+
+safety:
+  max_motor_current_a: "[TBD]"
+  max_motor_temp_c: "[TBD]"
+  max_pid_output_percent: "[TBD]"
+  require_human_approval: true
+  plc_write_allowed: false
+
+training:
+  total_timesteps: 1000000    # doubled — GPU can handle it
+  n_envs: 8                   # more parallel envs on GPU machine
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 256             # larger mini-batch for GPU
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.01              # entropy bonus to prevent premature convergence
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  early_stopping_patience: 50 # max evals with no improvement before stop
+
+gpu:
+  device: auto               # auto = cuda if available, else cpu
+
+export:
+  output_dir: Phase_1_PC_Training/models/ppo_setpoint

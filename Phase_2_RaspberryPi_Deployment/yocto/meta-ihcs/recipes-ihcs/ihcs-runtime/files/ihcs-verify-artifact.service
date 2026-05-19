@@ -1,0 +1,27 @@
+[Unit]
+Description=IHCS — verify artifact integrity (SHA256 + manifest safety fields)
+Documentation=https://github.com/your-org/ihcs/blob/main/shared/contracts/artifact_contract.md
+Before=ihcs-advisory.service
+ConditionPathIsDirectory=/var/lib/ihcs/models
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/ihcs
+Environment=PYTHONPATH=/opt/ihcs
+# Fail closed: any non-zero exit prevents ihcs-advisory.service from starting.
+ExecStart=/usr/bin/python3 -m Phase_2_RaspberryPi_Deployment.scripts.verify_artifact /var/lib/ihcs/models
+
+# Hardening — Invariants 4 + 14 dictate that no PLC write code path exists,
+# but defense in depth still applies.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/ihcs/models
+ReadWritePaths=/var/log/ihcs
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

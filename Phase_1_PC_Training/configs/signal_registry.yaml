@@ -1,0 +1,120 @@
+# signal_registry.yaml — IHCS Canonical Signal Registry
+# Defines all canonical signals, their properties, and model usage.
+
+signals:
+  - canonical_name: setpoint_rpm
+    unit: rpm
+    description: PID speed reference / command setpoint
+    measured_or_derived: measured
+    required: true
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    fallback_source: hmi_setpoint_log
+
+  - canonical_name: speed_rpm
+    unit: rpm
+    description: Actual motor/conveyor speed from encoder feedback
+    measured_or_derived: measured
+    required: true
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    fallback_source: drive_speed_estimate
+
+  - canonical_name: current_a
+    unit: A
+    description: Drive output current
+    measured_or_derived: measured
+    required: true
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    fallback_source: phase_current_estimate
+
+  - canonical_name: temp_c
+    unit: degC
+    description: Motor or drive temperature
+    measured_or_derived: measured
+    required: true
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    fallback_source: drive_temperature
+
+  - canonical_name: voltage_v
+    unit: V
+    description: DC bus or supply voltage
+    measured_or_derived: measured
+    required: true
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, lstm_anomaly]
+    fallback_source: null
+
+  - canonical_name: load_torque_nm
+    unit: Nm
+    description: Drive actual torque output (if available)
+    measured_or_derived: measured
+    required: false
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, ppo_setpoint]
+    fallback_source: load_torque_est_nm
+
+  - canonical_name: load_torque_est_nm
+    unit: Nm
+    description: Estimated torque from current — Kt * max(I - I_no_load, 0)
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    fallback_source: null
+
+  - canonical_name: tracking_error_rpm
+    unit: rpm
+    description: setpoint_rpm - speed_rpm
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    fallback_source: null
+
+  - canonical_name: setpoint_delta_rpm
+    unit: rpm
+    description: setpoint_rpm[t] - setpoint_rpm[t-1]
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_dynamics]
+    fallback_source: null
+
+  - canonical_name: speed_delta_rpm
+    unit: rpm
+    description: speed_rpm[t] - speed_rpm[t-1]
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_dynamics]
+    fallback_source: null
+
+  - canonical_name: pid_output_percent
+    unit: percent
+    description: PID controller output percentage
+    measured_or_derived: measured
+    required: false
+    quality_flag_default: 1
+    model_usage: [lstm_dynamics, ppo_setpoint]
+    fallback_source: null
+
+  - canonical_name: operation_mode
+    unit: code
+    description: Drive/system operation mode code
+    measured_or_derived: measured
+    required: false
+    quality_flag_default: 1
+    model_usage: []
+    fallback_source: null
+
+  - canonical_name: alarm_code
+    unit: code
+    description: Drive/system alarm code
+    measured_or_derived: measured
+    required: false
+    quality_flag_default: 1
+    model_usage: []
+    fallback_source: null

@@ -1,0 +1,52 @@
+# plc_tag_mapping.yaml — IHCS PLC Tag to Canonical Name Mapping
+# Maps raw PLC tag names (as they appear in CSV) to canonical signal names.
+
+# Format:
+#   <plc_tag_name>:
+#     canonical_name: <canonical signal name>
+#     scale: <multiply raw value by this>
+#     offset: <add this after scale>
+#     unit: <engineering unit of canonical signal>
+#     source_method: <description of source>
+
+tag_mapping:
+  SPD_SET:
+    canonical_name: setpoint_rpm
+    scale: 1.0
+    offset: 0.0
+    unit: rpm
+    source_method: speed_reference_register
+
+  SPD_ACT:
+    canonical_name: speed_rpm
+    scale: 1.0
+    offset: 0.0
+    unit: rpm
+    source_method: encoder_feedback
+
+  CUR_ACT:
+    canonical_name: current_a
+    scale: 1.0
+    offset: 0.0
+    unit: A
+    source_method: drive_current
+
+  TEMP_MOT:
+    canonical_name: temp_c
+    scale: 1.0
+    offset: 0.0
+    unit: degC
+    source_method: motor_temp_sensor
+
+  VDC_BUS:
+    canonical_name: voltage_v
+    scale: 1.0
+    offset: 0.0
+    unit: V
+    source_method: bus_voltage
+
+# Canonical names that are always derived (never read from PLC):
+# - tracking_error_rpm
+# - load_torque_est_nm
+# - setpoint_delta_rpm
+# - speed_delta_rpm

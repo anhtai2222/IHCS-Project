@@ -1,0 +1,35 @@
+FROM python:3.11-slim
+
+LABEL description="IHCS Phase 2 Advisory Runtime — smoke-test only (not production Raspberry Pi)"
+LABEL safety="advisory-only no-plc-writes"
+
+# NOTE: This Dockerfile is for smoke-testing the Phase 2 advisory runtime on x86/x64.
+# For actual Raspberry Pi deployment, use a native ARM build.
+# This container does NOT represent the final Raspberry Pi environment.
+
+WORKDIR /app
+
+# System dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY docker/requirements/phase2.txt /tmp/phase2.txt
+COPY docker/requirements/dev.txt /tmp/dev.txt
+RUN pip install --no-cache-dir -r /tmp/phase2.txt \
+    && pip install --no-cache-dir -r /tmp/dev.txt
+
+# Copy Phase 2 source (not artifacts — mounted at runtime or copied separately)
+COPY Phase_2_RaspberryPi_Deployment/ /app/Phase_2_RaspberryPi_Deployment/
+COPY shared/ /app/shared/
+COPY CLAUDE.md /app/CLAUDE.md
+
+# Create model directory (artifact mounted or copied at runtime)
+RUN mkdir -p /app/Phase_2_RaspberryPi_Deployment/models
+
+COPY docker/entrypoints/phase2.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["python", "-m", "pytest", "Phase_2_RaspberryPi_Deployment/tests", "-v"]

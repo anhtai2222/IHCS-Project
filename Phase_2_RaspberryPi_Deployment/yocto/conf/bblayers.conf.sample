@@ -1,0 +1,24 @@
+# bblayers.conf.sample — IHCS Yocto layer configuration (walnascar)
+#
+# Adjust ``YOCTO_LAYERS_ROOT`` and the IHCS repo path to your checkout.
+
+POKY_BBLAYERS_CONF_VERSION = "2"
+
+BBPATH = "${TOPDIR}"
+BBFILES ?= ""
+
+YOCTO_LAYERS_ROOT ?= "${@os.path.expanduser('~/yocto-walnascar')}"
+IHCS_REPO_ROOT   ?= "${@os.path.expanduser('~/ihcs')}"
+
+BBLAYERS ?= " \
+  ${YOCTO_LAYERS_ROOT}/poky/meta \
+  ${YOCTO_LAYERS_ROOT}/poky/meta-poky \
+  ${YOCTO_LAYERS_ROOT}/poky/meta-yocto-bsp \
+  ${YOCTO_LAYERS_ROOT}/meta-openembedded/meta-oe \
+  ${YOCTO_LAYERS_ROOT}/meta-openembedded/meta-python \
+  ${YOCTO_LAYERS_ROOT}/meta-openembedded/meta-networking \
+  ${YOCTO_LAYERS_ROOT}/meta-openembedded/meta-multimedia \
+  ${YOCTO_LAYERS_ROOT}/meta-raspberrypi \
+  ${YOCTO_LAYERS_ROOT}/meta-security \
+  ${IHCS_REPO_ROOT}/Phase_2_RaspberryPi_Deployment/yocto/meta-ihcs \
+"

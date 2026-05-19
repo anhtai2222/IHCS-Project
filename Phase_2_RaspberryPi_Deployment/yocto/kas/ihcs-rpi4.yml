@@ -1,0 +1,58 @@
+header:
+  version: 14
+
+machine: raspberrypi4-64
+distro: poky
+target: ihcs-image
+
+defaults:
+  repos:
+    refspec: walnascar
+
+repos:
+  poky:
+    url: https://git.yoctoproject.org/poky
+    refspec: walnascar
+    layers:
+      meta:
+      meta-poky:
+      meta-yocto-bsp:
+
+  meta-openembedded:
+    url: https://git.openembedded.org/meta-openembedded
+    refspec: walnascar
+    layers:
+      meta-oe:
+      meta-python:
+      meta-networking:
+      meta-multimedia:
+
+  meta-raspberrypi:
+    url: https://git.yoctoproject.org/meta-raspberrypi
+    refspec: walnascar
+
+  meta-security:
+    url: https://git.yoctoproject.org/meta-security
+    refspec: walnascar
+
+  meta-ihcs:
+    url: file:///${IHCS_REPO_ROOT}
+    layers:
+      Phase_2_RaspberryPi_Deployment/yocto/meta-ihcs:
+
+local_conf_header:
+  ihcs: |
+    DISTRO_FEATURES:append = " systemd"
+    VIRTUAL-RUNTIME_init_manager = "systemd"
+    VIRTUAL-RUNTIME_initscripts = ""
+
+    PREFERRED_PROVIDER_virtual/kernel = "linux-raspberrypi"
+    KERNEL_FEATURES:append = " features/rt/rt.scc"
+
+    ENABLE_UART = "1"
+    RPI_USE_U_BOOT = "0"
+
+    IMAGE_FSTYPES = "wic.bz2 tar.bz2"
+
+env:
+  IHCS_REPO_ROOT: "/work/ihcs"

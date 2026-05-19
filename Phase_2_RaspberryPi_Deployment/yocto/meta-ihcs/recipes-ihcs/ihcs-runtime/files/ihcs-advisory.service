@@ -1,0 +1,54 @@
+[Unit]
+Description=IHCS Phase 2 advisory runtime (Linear MPC + LSTM anomaly)
+Documentation=https://github.com/your-org/ihcs/blob/main/shared/contracts/advisory_contract.md
+After=network-online.target ihcs-verify-artifact.service
+Wants=network-online.target
+Requires=ihcs-verify-artifact.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/ihcs
+Environment=PYTHONPATH=/opt/ihcs
+Environment=IHCS_ARTIFACT_DIR=/var/lib/ihcs/models
+Environment=IHCS_LOG_DIR=/var/log/ihcs
+
+# [TBD] The production loop entrypoint is not yet defined — see
+# .tasks/017-mpc-controller.md milestone M2/M4. For now we wire the smoke
+# script so the unit is testable end-to-end on the device. Replace with the
+# real loop binary once it lands and document the change in DECISION_LOG.
+ExecStart=/usr/bin/python3 -m Phase_2_RaspberryPi_Deployment.scripts.run_advisory_smoke /var/lib/ihcs/models
+
+Restart=on-failure
+RestartSec=5
+
+# ----- Hardening (mandatory per .tasks/017 M0 + SAFETY_AUDIT_LOG) -----
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/ihcs/models
+ReadWritePaths=/var/log/ihcs
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+
+# The advisory tick targets 100 ms; if we exceed it consistently we are in
+# real-time trouble — bound the unit to a realtime-friendly nice value but
+# do NOT request SCHED_FIFO (would interfere with PREEMPT_RT kernel tasks).
+Nice=-5
+
+# Standard output goes to journald.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

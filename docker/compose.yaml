@@ -1,0 +1,39 @@
+name: ihcs
+
+# Dev/smoke-test environment only.
+# NOT for production deployment or real PLC communication.
+
+services:
+  phase1:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.phase1
+    image: ihcs-phase1
+    volumes:
+      # Mount data directories so outputs persist on host
+      - ../Phase_1_PC_Training/data:/app/Phase_1_PC_Training/data
+      - ../Phase_1_PC_Training/artifacts:/app/Phase_1_PC_Training/artifacts
+      - ../Phase_1_PC_Training/reports:/app/Phase_1_PC_Training/reports
+      # Mount configs so they can be edited without rebuild
+      - ../Phase_1_PC_Training/configs:/app/Phase_1_PC_Training/configs
+    working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+
+  phase2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.phase2
+    image: ihcs-phase2
+    volumes:
+      # Mount artifact directory so Phase 2 can access Phase 1 output
+      - ../Phase_2_RaspberryPi_Deployment/models:/app/Phase_2_RaspberryPi_Deployment/models
+    working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - phase1

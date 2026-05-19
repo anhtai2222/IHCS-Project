@@ -1,0 +1,21 @@
+# export_raspi.yaml — Raspberry Pi Artifact Export Config
+
+artifact:
+  name: ihcs_raspi_policy
+  version: "0.1.0"
+  target_device: raspberry_pi
+
+paths:
+  lstm_anomaly_dir: Phase_1_PC_Training/models/lstm_anomaly
+  mpc_dir: Phase_1_PC_Training/models                 # plant_model_ss.npz + optional cost/constraints/horizon JSONs
+  processed_dir: Phase_1_PC_Training/data/processed
+  system_parameters: Phase_1_PC_Training/configs/system_parameters.yaml
+  signal_registry: Phase_1_PC_Training/configs/signal_registry.yaml
+  artifacts_dir: Phase_1_PC_Training/artifacts
+  releases_dir: Phase_1_PC_Training/artifacts/releases
+
+safety:
+  mode: advisory_only
+  control_role: mpc_recommends_pid_setpoint
+  human_approval_required: true
+  plc_write_allowed: false
