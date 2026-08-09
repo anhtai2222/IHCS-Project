@@ -15,9 +15,30 @@ configs:
   system_parameters: Phase_1_PC_Training/configs/system_parameters.yaml
   plc_tag_mapping: Phase_1_PC_Training/configs/plc_tag_mapping.yaml
   signal_registry: Phase_1_PC_Training/configs/signal_registry.yaml
+  raw_source_mapping: Phase_1_PC_Training/configs/raw_source_mapping.yaml
 
 derive_signals:
   # Quality threshold: only derive from samples at or above this quality
   min_input_quality: 1
   # How to handle missing first-sample delta values
   delta_first_sample: 0.0  # Set to null to use NaN
+  # Trailing window, in seconds, for current_lp15_a and current_ripple_a.
+  #
+  # [2026-08-04] Raw current on this rig is acf(1) = 0.205 — measurement noise
+  # with a slow load component buried in it. Measured on ai_training_data4.csv,
+  # a trailing mean recovers the component at:
+  #     n=10 -> acf(1) 0.972   n=15 -> 0.986   n=20 -> 0.992   n=30 -> 0.996
+  # 15 s is the knee: it clears the noise without smearing the ~5 s current
+  # transient that a jam produces. The window is TRAILING, never centred —
+  # Phase 2 computes these online and cannot see the future.
+  current_filter_window_s: 15.0
+  # Fallback timestep for rate-normalised signals (accel) when consecutive
+  # timestamps cannot be differenced. Real dt is measured per pair.
+  default_dt_s: 1.0
+  # ---------------------------------------------------------------------
+  # [2026-08-04] REMOVED: error_integral_tau_s / error_integral_clamp_s.
+  # `tracking_error_integral_rpm_s` was dropped from the feature set — on real
+  # data it is an unbounded slow drift (std 571 rpm*s, acf(1) 0.9993) that
+  # would dominate the z-score scaler and encode elapsed time rather than
+  # plant state. See REAL_DATASET_FEATURE_SPEC.md §5.
+  # ---------------------------------------------------------------------

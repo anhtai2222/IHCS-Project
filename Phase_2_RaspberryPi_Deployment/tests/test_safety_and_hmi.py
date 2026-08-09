@@ -12,7 +12,7 @@ def _valid_advisory():
         "system_id": "ihcs_servo_conveyor",
         "current_state": {"setpoint_rpm": 1500.0, "speed_rpm": 1490.0},
         "recommendation": {
-            "type": "pid_setpoint_recommendation",
+            "type": "command_setpoint_recommendation",
             "recommended_delta_setpoint_rpm": 5.0,
             "recommended_setpoint_rpm": 1505.0,
             "confidence": 0.8,

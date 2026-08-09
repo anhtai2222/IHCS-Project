@@ -1,27 +1,83 @@
 # system_parameters.yaml — IHCS Motor/Drive System Parameters
-# Values below are representative for a typical servo conveyor (1.5 kW, 1800 RPM).
-# Replace with actual motor datasheet values before production training.
+#
+# [2026-08-04] RECALIBRATED to `ai_training_data4.csv`, and the `simulation:`
+# block DELETED.
+#
+# History of this file is a history of the rig being smaller than assumed:
+#   * until 2026-07-28 — a 1.5 kW / 1800 RPM servo (Kt 0.65, 12 A, 18 A limit)
+#   * 2026-07-28       — rescaled to a 0-14 V / 20-250 mA rig topping out at
+#                        659 RPM, from `synthetic_ai_data.csv`
+#   * 2026-08-04       — rescaled again from the real acquisition file: a 24.8 V
+#                        rail, ~29 mA typical draw, and ~990 RPM top speed
+#
+# Every value below is measured from ai_training_data4.csv or derived from a
+# measured value, with the derivation shown inline. See
+# docs/technical/REAL_DATASET_FEATURE_SPEC.md.
 
 motor:
-  Kt: 0.65                  # Torque constant (Nm/A) — typical for 1.5 kW servo
-  no_load_current_a: 1.2    # No-load current (A)
-  rated_current_a: 12.0     # Rated current (A)
-  rated_torque_nm: 8.0      # Rated torque (Nm)
-  rated_speed_rpm: 1800.0   # Rated speed (RPM)
-  gear_ratio: 1.0            # Gear ratio — update if gearbox present
+  # This rig is an OPEN-LOOP DC motor: the PLC command register sets terminal
+  # voltage and speed follows it. The governing constant is therefore the
+  # speed/voltage gain, not a torque constant.
+  rpm_per_volt: 39.2742      # measured median over settled moving samples,
+                             # CV 4.6% (p5 35.40, p95 42.04)
+  # Ke = 60 / (2*pi*rpm_per_volt) = 0.2431 V*s/rad. Kt = Ke for an ideal DC
+  # machine in SI units.
+  Kt: 0.2431                 # Nm/A — derived from rpm_per_volt above
+  supply_voltage_v: 24.8     # measured rail; voltage_v clamps here for 63% of
+                             # the file
+  no_load_current_a: 0.012   # = p1 of the observed current distribution
+  rated_current_a: 0.06      # ~2x the p99 (0.0544 A). NOTE: max observed is
+                             # 0.3674 A but that is a single start-up transient.
+  rated_speed_rpm: 990.0     # = the saturated plateau (max observed 1082 in
+                             # overshoot)
+  gear_ratio: 1.0            # [TBD] confirm — no gearbox assumed
 
 safety:
-  max_safe_current_a: 18.0  # Max allowed motor current before safety block (A)
-  max_safe_temp_c: 85.0     # Max allowed motor temperature before safety block (°C)
+  # ~2.5x the rated draw. The previous value (0.30 A) was set from a rig drawing
+  # 250 mA; this one draws ~29 mA, so 0.30 A was ~10x above anything reachable
+  # and therefore inert. 0.15 A is still above every steady-state sample but
+  # below the observed start-up transient, so the limit can actually bind.
+  max_safe_current_a: 0.15
+  max_safe_speed_rpm: 1100.0  # just above the observed 1082 RPM overshoot
   max_pid_output_percent: 100.0
+  # max_safe_temp_c REMOVED 2026-08-04 — there is no temperature sensor and no
+  # temp_c signal. It was never enforced by safety_envelope.py in any case
+  # (OPEN_QUESTIONS #31, now closed as not-applicable).
 
 torque_estimation:
+  # All false: the rig publishes none of these. load_torque_est_nm was REMOVED
+  # from the signal set on 2026-08-04 — on real data it was 0.9886-correlated
+  # with current_a and 12.9% clipped to zero, i.e. a rescaled copy of a channel
+  # the model already had.
   has_drive_torque: false
   has_torque_percent: false
   has_iq_current: false
-  # Fallback: load_torque_est_nm = Kt * max(current_a - no_load_current_a, 0)
 
 # Sampling
 sampling:
-  rate_hz: 1                # 1 Hz (1 sample/second) — matches sample_plc_01.csv
-  resample_period_ms: 1000  # 1000 ms = 1 Hz
+  # The acquisition is IRREGULAR — 0.5 s to 9.2 s, median 0.60 s. Everything
+  # downstream assumes a fixed dt, so `ingest_bench_csv.py` resamples onto a
+  # uniform 1 Hz grid (never upsampling). These values describe that grid.
+  rate_hz: 1
+  resample_period_ms: 1000
+  native_period_s: {min: 0.5, p50: 0.6, p99: 1.2, max: 9.2}
+
+# ---------------------------------------------------------------------------
+# [2026-08-04] The `simulation:` block was DELETED.
+#
+# It held the constants for `synthesize_dataset.py` — a 12 V rail, a 2.0 s
+# mechanical time constant, a 20 ohm winding, thermal R/C, viscous/load/accel
+# current coefficients and a belt load-factor random walk. Every one of them
+# existed solely to GENERATE trajectories, which is the practice this revision
+# removes. Several also contradicted the real file outright (12 V nominal
+# against a measured 24.8 V rail).
+#
+# Plant dynamics are now IDENTIFIED from the measured series by
+# `identification/identify_plant.py`. If a simulator is ever needed again, fit
+# it to data rather than restoring these numbers.
+#
+# SUPERSEDED motor values, kept for provenance only — do NOT restore without
+# re-checking against the acquisition file:
+#   2026-05 servo:  Kt 0.65,   no_load 1.2 A,  rated 12 A,   1800 RPM, limit 18 A
+#   2026-07 rig:    Kt 0.1736, no_load 0.02 A, rated 0.25 A,  660 RPM, limit 0.30 A
+# ---------------------------------------------------------------------------

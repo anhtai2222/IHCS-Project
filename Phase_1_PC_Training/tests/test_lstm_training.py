@@ -25,6 +25,12 @@ def _make_config(tmp_path, base_config_name: str, out_dir: str) -> str:
     cfg["paths"]["output_dir"] = out_dir
     cfg["smoke_test"]["enabled"] = True
     cfg["smoke_test"]["epochs"] = 2
+    # The trainer only takes the smoke path when the real window files are
+    # ABSENT. Once a dataset has actually been built (2026-07-28) those files
+    # exist, so without this redirect these smoke tests would silently start a
+    # full 200-epoch run on 35k windows. Point them at paths that cannot exist.
+    cfg["paths"]["train_windows"] = str(tmp_path / "no_such_train_windows.npz")
+    cfg["paths"]["val_windows"] = str(tmp_path / "no_such_val_windows.npz")
     p = tmp_path / base_config_name
     p.write_text(yaml.dump(cfg))
     return str(p)

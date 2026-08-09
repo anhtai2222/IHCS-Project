@@ -344,3 +344,467 @@ _Append-only. Written at the end of each session so the next agent can pick up w
   - `Phase_1_PC_Training/configs/signal_registry.yaml` `model_usage` is metadata only
     — it is NOT used by the runtime to gate behaviour. Cleaning it is hygiene, not
     a safety fix. Don't let any test start consuming it during M3.
+
+---
+
+### [2026-05-19] M3 + M4 + M5 CLOSED (software side) — migration delivery-ready
+
+- **Completed in this session**:
+  - **M3 finish-line**:
+    - Deleted the stale pre-migration bundle at
+      `Phase_1_PC_Training/artifacts/ihcs_raspi_policy_0.1.0/` and its
+      `releases/*.tar.gz`. Restored `.gitkeep` so the empty dirs survive in git.
+    - Cleaned `Phase_1_PC_Training/configs/signal_registry.yaml`: every
+      `model_usage:` list now contains only the active consumers
+      (`lstm_anomaly`, `mpc_setpoint`). Header comment documents the
+      2026-05-17 archive so the deletion is not mysterious to future readers.
+    - Ran `python -m Phase_1_PC_Training.export.package_for_raspi
+      Phase_1_PC_Training/configs/export_raspi.yaml .` end-to-end:
+      `missing_files = 0`, bundle contains `lstm_anomaly/` + `mpc/` +
+      `preprocessing/` only (no `ppo_setpoint/`, no `lstm_dynamics/`).
+    - `verify_artifact.py` against the fresh bundle → exits 0; all SHA-256
+      checksums verified.
+    - `run_advisory_smoke.py` against the fresh bundle → `[OK] All safety
+      invariants satisfied`. MPC: `solved` in 50 iter / 0.322 ms; advisory
+      correctly blocked because the synthetic observation produces an
+      anomaly score far above the simulator-data threshold. Defense-in-depth
+      proven end-to-end.
+  - **M4 closure (software-side)**:
+    - `docs/technical/SAFETY_VERIFICATION.md` "Run: 2026-05-19" section
+      appended: fresh-export evidence, invariants 5/10/14/15 re-verification,
+      static safety greps, full test counts (52/52 Phase 2 + 19/19 export +
+      3/3 LSTM anomaly + 11/11 plant ID), and a 9-row "deferred to
+      commissioning" table that is the canonical handoff to the hardware
+      sprint.
+    - `docs/workflow/SAFETY_AUDIT_LOG.md` entry [2026-05-19] appended with
+      the M3 + M4 audit narrative.
+  - **M5 software-side closure**:
+    - `Phase_2_RaspberryPi_Deployment/yocto/meta-ihcs/recipes-ihcs/ihcs-runtime/ihcs-runtime_0.1.0.bb`
+      RDEPENDS already had `python3-osqp` + `python3-scipy` and zero SB3 /
+      gymnasium references — verified by grep.
+    - `Phase_2_RaspberryPi_Deployment/yocto/meta-ihcs/recipes-ihcs/osqp/python3-osqp_1.1.1.bb`
+      `[TBD]` sha256 replaced with the real PyPI sdist hash
+      `1719e6a88f2ec2bd5dab06131331d1433152fb222372832727d9eb5604d7acf4`
+      (queried `https://pypi.org/pypi/osqp/1.1.1/json`). Preface comment
+      now spells out the build-time preference order (upstream
+      meta-python → this local recipe → CMake source build).
+    - `Phase_2_RaspberryPi_Deployment/yocto/meta-ihcs/recipes-ihcs/ihcs-runtime/files/ihcs-advisory.service`
+      `ExecStart` comment rewritten: the embedded smoke invocation is now
+      documented as a commissioning-checklist row #7 deliverable, not a
+      `[TBD]` floating in the unit file.
+    - **Zero `[TBD]` markers remain anywhere in
+      `Phase_2_RaspberryPi_Deployment/yocto/`** (`grep -rn "\[TBD" yocto/`
+      → 0 matches).
+
+- **Test snapshot at handoff (all green)**:
+  - `pytest Phase_2_RaspberryPi_Deployment/tests/` → 52/52 pass (~2.6 s).
+  - `pytest Phase_1_PC_Training/tests/test_artifact_export.py` → 19/19 pass.
+  - `pytest Phase_1_PC_Training/tests/test_lstm_training.py` → 3/3 pass.
+  - `pytest Phase_1_PC_Training/tests/test_identify_plant.py` → 11/11 pass.
+  - `python -m Phase_2_RaspberryPi_Deployment.scripts.verify_no_plc_writes`
+    → 0 violations.
+  - `python -m Phase_2_RaspberryPi_Deployment.scripts.verify_artifact <bundle>`
+    → exits 0.
+  - `python -m Phase_2_RaspberryPi_Deployment.scripts.run_advisory_smoke <bundle>`
+    → `[OK] All safety invariants satisfied`.
+
+- **Current state**: The PPO → Linear MPC migration is **software-complete**.
+  All five M0–M5 milestones are closed on the software side. The remaining
+  work to call the system *fully* done is real-hardware commissioning, which
+  cannot be performed in a software-only environment.
+
+- **Cross-workspace pickup — commissioning sprint**:
+  1. `CLAUDE.md`
+  2. `docs/workflow/PROJECT_STATE.md` — `[2026-05-19]` section is the latest
+     closure narrative; the M0–M5 table at the top shows everything green
+     except hardware-blocked items.
+  3. `docs/workflow/AGENT_HANDOFF.md` — this entry.
+  4. **`docs/technical/SAFETY_VERIFICATION.md` "Run: 2026-05-19" deferred-
+     to-commissioning table** — this is the authoritative checklist for
+     what hardware work remains. Each row has a "Where it is acted on"
+     pointer.
+  5. `shared/contracts/mpc_contract.md` — still the authoritative MPC spec
+     for calibration work (Q, R, N, constraint values).
+  6. `Phase_2_RaspberryPi_Deployment/yocto/meta-ihcs/recipes-ihcs/` — recipe
+     home; sha256 is pinned, RDEPENDS are correct, kas + bblayers samples
+     point at the right walnascar branches.
+  7. `Phase_2_RaspberryPi_Deployment/yocto/build-setup.sh` and
+     `Phase_2_RaspberryPi_Deployment/yocto/kas/ihcs-rpi4.yml` — entry
+     points for the bitbake run on a build host.
+
+- **Next task — commissioning sprint** (entirely hardware-dependent):
+  1. **Build the image**: on a Yocto build host, fetch walnascar branches per
+     `Phase_2_RaspberryPi_Deployment/yocto/kas/ihcs-rpi4.yml`, then
+     `bitbake ihcs-image`. If `meta-python` already ships `python3-osqp`,
+     BBMASK the local recipe; otherwise the local recipe will be picked up.
+  2. **Boot the Pi 4 walnascar image**, SSH in, confirm
+     `python3 -c "import osqp, scipy, onnxruntime, numpy"` exits 0.
+  3. **Drop a calibrated artifact** into `/var/lib/ihcs/models/` (built with
+     real PLC data per the deferred-to-commissioning table rows 1–4).
+  4. **Enable the advisory unit**: `systemctl enable --now
+     ihcs-advisory.service`. Verify `journalctl -u ihcs-advisory` shows
+     advisory JSON with `mpc_solver_status = "solved"`.
+  5. **Re-run the safety checklist in SAFETY_VERIFICATION.md** against the
+     booted device + real-data artifact; append a "Run: <date>" section.
+
+- **Blockers** (all hardware-side; none block software acceptance):
+  - Real PLC data unavailable until the operator + drive are connected.
+  - Yocto build env not yet stood up (build host or CI).
+  - Pi 4 hardware not yet flashed.
+
+- **Warnings**:
+  - **Do not** treat the synthetic-observation block in
+    `run_advisory_smoke.py` as a bug. The simulator-trained anomaly
+    thresholds are calibrated to simulator residuals, not real noise; with
+    real-data thresholds the smoke obs (or a real one) would pass through.
+    Re-calibrating the thresholds is row #4 of the deferred table.
+  - **Do not** unpin the osqp version in the Yocto recipe without re-fetching
+    the sha256 from PyPI; the pinned 1.1.1 hash is verified-on-record at
+    `https://pypi.org/pypi/osqp/1.1.1/json` as of 2026-05-19.
+  - LSTM anomaly path byte-identity guarantee from M0 still applies — any
+    regression in `TestLSTMAnomalySmoke` or `test_advisory_*` anomaly
+    assertions in the commissioning sprint is a bug, not an expected
+    side-effect of deployment.
+  - `ihcs-advisory.service` currently runs the smoke script. Replace with
+    the production polling loop **only after** the PLC interface
+    (Modbus/OPC-UA) is decided and implemented; the systemd hardening flags
+    in that unit file are correct as-is and should be preserved.
+  - `archive/ppo_legacy/` is non-import — re-introducing any import from
+    there will re-create the M0 cleanup mess. The cleanup grep in this
+    handoff entry is the authoritative non-import check.
+
+---
+
+### [2026-06-06] Data-input review — `temp_c` reclassified as estimated
+
+- **Completed**: Pre-cloud-training review of the model input contract. Confirmed
+  the genuinely measured signals available from the system database are **4**:
+  `setpoint_rpm`, `speed_rpm`, `current_a` (I), `voltage_v` (U). Everything else
+  (`tracking_error_rpm`, `load_torque_est_nm`, deltas) is pipeline-derived. Found
+  and addressed a docs/repo mismatch: the hardware has **no temperature
+  sensor**. `temp_c` now records its estimated origin via `quality_flag_default:
+  2` + `source_method: thermal_estimate_i2r`, while **keeping
+  `measured_or_derived: measured`** — in this pipeline `derived` mechanically
+  means "produced by `derive_signals`" (enforced by
+  `test_derived_quality_is_2`), and `temp_c` is ingested, not computed. Code
+  behaviour unchanged.
+- **Why keep `temp_c` instead of removing it**: it is the 3rd MPC plant state
+  (`x = [speed_rpm, current_a, temp_c]`) and an LSTM anomaly feature, coupled into
+  the artifact contract `state_names`, advisory schema, and tests. Removing it
+  would force a 3→2 plant re-identification and **new** safety code. Notably the
+  safety envelope (`safety_envelope.py`) does **not** enforce any temperature
+  limit today — the only temp "limit" is the MPC *soft* `T_max` slack. So removal
+  would add safety surface, not reduce it. Full rationale in DECISION_LOG
+  [2026-06-06].
+- **Files modified** (metadata + docs only):
+  - `Phase_1_PC_Training/configs/signal_registry.yaml` — `temp_c` entry.
+  - `docs/workflow/{DATASET_ISSUES,OPEN_QUESTIONS,DECISION_LOG,PROJECT_STATE,
+    TASK_HISTORY}.md` + `TODO.md` + this entry.
+- **Current state**: No change to `mpc_controller.py`, `inference_engine.py`,
+  `safety_envelope.py`, the artifact `state_names`, or the advisory schema. Test
+  suite green and unchanged (Phase 1 = 85, Phase 2 = 52, RAG smoke = 12).
+- **Next task / open items**:
+  - OPEN_QUESTIONS #31 — decide whether `safety_envelope.py` should hard-block on
+    `max_safe_temp_c` (=85.0, defined in `system_parameters.yaml` but **unwired**).
+    This is a deliberate safety change; if taken up, file a SAFETY_AUDIT_LOG entry
+    and re-run SAFETY_VERIFICATION.
+  - OPEN_QUESTIONS #32 — calibrate the I²R temperature estimator against real
+    motor thermals before relying on the estimated `temp_c` for anomaly/MPC.
+- **Files to read first**: `CLAUDE.md`; DECISION_LOG [2026-06-06];
+  `Phase_1_PC_Training/configs/signal_registry.yaml`; `safety_envelope.py` (to see
+  the unwired-temp gap before touching #31).
+- **Warnings**:
+  - `temp_c` carries `measured_or_derived: measured` **on purpose** (it is
+    ingested, not a `derive_signals` output). Do NOT "fix" it to `derived` — that
+    breaks `test_derived_quality_is_2`. Its estimated nature lives in the quality
+    flag (2) and `source_method`, documented in DECISION_LOG [2026-06-06].
+  - Do not silently wire `max_safe_temp_c` into the safety envelope as a
+    drive-by; it changes safety behaviour and must go through the audit process.
+
+---
+
+### [2026-07-28] Task 018 COMPLETE — bench-rig dataset + first end-to-end trained artifact
+
+- **Completed**: Raw acquisition file → profiled → calibrated → dataset generated
+  → 12-feature LSTM anomaly model trained and exported to ONNX → plant
+  re-identified → detector scored against ground truth → Pi artifact built and
+  verified. Full detail in TASK_HISTORY.md [2026-07-28].
+
+- **Read this first — the single most important fact**: the supplied
+  acquisition file `synthetic_ai_data.csv` is **white noise**. Max |lag
+  autocorrelation| is 0.0176 across all eight channels at lags 1..50. It cannot
+  train an LSTM or identify a state-space plant; both would silently converge to
+  a mean-predictor and pass every existing test. The file is used as a
+  **feature-schema and engineering-range reference only**; trajectories come from
+  a documented plant model in `synthesize_dataset.py`. Everything downstream
+  inherits that provenance. **Do not quote the metrics below as
+  hardware-validated performance.**
+
+- **Current state**:
+  - Artifact `ihcs_raspi_policy_0.1.0` built, checksums verified, advisory smoke
+    passes and **emits a real recommendation** (previous releases always blocked
+    because the smoke observation was at the 1.5 kW-servo scale).
+  - Tests: Phase 1 **111/111**, Phase 2 **52/52**. `verify_no_plc_writes` clean.
+  - LSTM anomaly: val MSE 0.080016, **15/15 episodes detected**, fault windows
+    reconstruct 82.6x worse than nominal.
+  - Plant ID: speed R² 0.9986, current R² **0.9584** (was 0.2937 in M1), temp
+    R² 0.9988 — all gates pass for the first time.
+
+- **Cross-workspace pickup**:
+  1. `CLAUDE.md`
+  2. `docs/workflow/PROJECT_STATE.md` — the [2026-07-28] section
+  3. `docs/workflow/AGENT_HANDOFF.md` — this entry
+  4. **`docs/workflow/DATASET_ISSUES.md` [2026-07-28]** — five entries; this is
+     where the traps are
+  5. `docs/workflow/DECISION_LOG.md` [2026-07-28] — six decisions
+  6. `Phase_1_PC_Training/reports/raw_feature_profile.md`,
+     `dataset_synthesis_report.md`, `plant_id_report.md`, `anomaly_evaluation.md`
+  7. `.tasks/018-bench-rig-dataset.md`
+  8. `docs/workflow/OPEN_QUESTIONS.md` #33–#38
+
+- **How to re-run everything** (from `mainpro/`):
+  ```
+  python -m Phase_1_PC_Training.preprocessing.profile_raw_source --input <wide.csv>
+  python -m Phase_1_PC_Training.preprocessing.synthesize_dataset
+  python -m Phase_1_PC_Training.db.create_historian --db <db> \
+      --signal-registry Phase_1_PC_Training/configs/signal_registry.yaml \
+      --system-parameters Phase_1_PC_Training/configs/system_parameters.yaml
+  python -m Phase_1_PC_Training.preprocessing.ingest_raw_plc_csv \
+      --input Phase_1_PC_Training/data/raw/bench_conveyor_synth.csv --db <db> --run-id <id>
+  python -m Phase_1_PC_Training.preprocessing.derive_signals --db <db> \
+      --config Phase_1_PC_Training/configs/project.yaml --run-id <id>
+  python -m Phase_1_PC_Training.preprocessing.export_timeseries_csv --db <db> \
+      --output Phase_1_PC_Training/data/processed/timeseries_wide.csv
+  python -m Phase_1_PC_Training.datasets.build_lstm_dataset
+  python -m Phase_1_PC_Training.training.train_lstm_anomaly     # ~50 min on 12-core CPU
+  python -m Phase_1_PC_Training.identification.identify_plant \
+      --sim-params-yaml Phase_1_PC_Training/configs/system_parameters.yaml \
+      --data-csv Phase_1_PC_Training/data/processed/timeseries_wide.csv \
+      --labels-csv Phase_1_PC_Training/data/processed/anomaly_labels.csv
+  python -m Phase_1_PC_Training.evaluation.evaluate_anomaly_detector
+  python -m Phase_1_PC_Training.export.package_for_raspi \
+      Phase_1_PC_Training/configs/export_raspi.yaml .
+  ```
+  `run_pipeline.py` orchestrates the same steps (`--profile --synthesize`).
+
+- **Next task — when real PLC logs arrive** (no code change needed):
+  1. Re-run `profile_raw_source.py` on the real log; confirm
+     `temporally_structured: true`. **If it is false again, stop** — the logger
+     is not capturing dynamics.
+  2. Replace the generation step: ingest the real long-format CSV directly.
+  3. Re-check `system_parameters.yaml` against the motor nameplate
+     (OPEN_QUESTIONS #9–#14, #33, #34).
+  4. Re-run derive → dataset → train → identify → evaluate → package.
+  5. Re-calibrate the anomaly thresholds on real nominal data.
+  6. Append a new `SAFETY_VERIFICATION.md` "Run: <date>" section.
+
+- **Blockers**: real PLC data (everything above). Yocto build + Pi 4 hardware
+  (unchanged from 2026-05-19).
+
+- **Warnings**:
+  - **Feature list is now 12, was 7.** `preprocessing/feature_list.json` and
+    `scaler.json` changed together. Phase 2 reads both from the artifact and
+    adapts, so no runtime code change — but a Pi holding an older bundle must be
+    updated **wholesale**. Mixing an old scaler with this ONNX silently
+    mis-scales every input.
+  - **Missing observation keys manufacture anomalies.**
+    `InferenceEngine._build_feature_vector` substitutes 0.0 for absent features;
+    after z-scoring that is a large negative outlier. Any caller must supply
+    every key in `feature_list.json`.
+  - **MPC soft constraints are inert.** `rho_I`/`rho_T` sit ~4 orders below their
+    physically meaningful values because the QP mixes RPM² and A² costs; higher
+    values break osqp conditioning (20–22 ms/solve, spurious blocks). They report
+    violations but do not prevent them. Do not describe them as enforcing limits.
+    OPEN_QUESTIONS #35.
+  - **Audit new features for degeneracy before trusting a build.** Two were found
+    dead *after* passing through the whole pipeline without a warning. Check
+    `data/processed/data_quality_report.json`, and look for zero variance or a
+    modal value above ~50%. A guard in `build_lstm_dataset.py` is proposed but
+    **not implemented** (RISK_REGISTER [2026-07-28]).
+  - **`system_parameters.yaml` safety limits changed** (`max_safe_current_a`
+    18.0 → 0.30 A). The old value was inert on this hardware. Do not restore the
+    commented-out servo block without re-checking the current trace.
+  - Regenerating the dataset is deterministic for a fixed seed (verified by
+    SHA-256), so `synthesize_dataset.py` can be re-run safely without
+    invalidating a trained model — **but only if the config is unchanged**.
+  - `max_safe_temp_c` is still unwired in `safety_envelope.py` (OPEN_QUESTIONS
+    #31, unchanged since 2026-06-06). The new `thermal_margin_c` signal is
+    telemetry only and is **not** a temperature block.
+
+---
+
+## [2026-08-04] Handoff after the real-data feature rebuild
+
+**Read first**: `docs/technical/REAL_DATASET_FEATURE_SPEC.md`. It is the
+authority for the input set and carries the measured evidence behind every
+decision. Then DECISION_LOG and DATASET_ISSUES [2026-08-04].
+
+**The single most important thing to understand**: this rig is **open loop**.
+The PLC command register sets motor voltage; speed follows at 39.27 RPM/V. There
+is no PID in the data. `setpoint_rpm` is a *calibrated operating point* derived
+from a 13-anchor lookup, and `tracking_error_rpm` is deviation from that point,
+not a servo error. Anything you read in older documents about advising a PID
+setpoint predates this finding.
+
+**State of the tree**
+- Data path runs end to end: `--raw-wide-csv ai_training_data4.csv` →
+  profile → ingest_bench → ingest → derive → export_csv → dataset.
+- 27 688 rows @ 1 Hz, 10 features, 19 350 training windows.
+- Plant model identified and passing its gates.
+- All 164 tests green; no PLC-write violations.
+
+**What is NOT done**
+1. **LSTM anomaly retraining** on the new 10-feature dataset. The old model in
+   `models/lstm_anomaly/` (if present) has a 12-wide input and is stale — do not
+   ship it. Run `--skip-profile`-less pipeline or `train_lstm_anomaly` directly.
+2. **Artifact re-export.** `preprocessing/feature_list.json` inside any existing
+   bundle is 12-wide. Re-run `package_for_raspi.py` after retraining, then
+   `verify_artifact.py` and `run_advisory_smoke.py`.
+3. **Evaluation numbers** — `inject_eval_faults.py` runs and produces 15
+   episodes, but detection P/R/F1 cannot be computed until the ONNX exists.
+
+**Traps to avoid**
+- Do **not** add a feature that needs a future sample. Phase 2 computes features
+  online from one observation dict; the two rolling features are trailing for
+  exactly this reason.
+- Do **not** switch identification back to a temporal train/val split without
+  reading DECISION_LOG [2026-08-04] — on this file it reports a false 0.5491.
+- Do **not** restore `system_parameters.yaml: simulation:`. Those constants
+  exist only to generate data and contradict the measured 24.8 V rail.
+- Any detection metric you report must carry the
+  `synthetic_overlay_on_real_baseline` caveat. No real faults have been recorded.
+
+---
+
+## [2026-08-05] Handoff — deployable artifact + plc-app integration done
+
+Everything the 2026-08-04 handoff listed as "NOT done" is now done: the LSTM is
+retrained on the 10-feature set, the artifact is exported and verified, and
+detection is scored (15/15 episodes, F1 0.817 at warning).
+
+**Where the deployable files live**
+`/home/tai/yocto/meta-localcustom/recipes-app/plc-app/files/`
+  - `models/` — anomaly.onnx + scaler + thresholds + window_config +
+    command_calibration. These four files are ONE SET; swapping the ONNX alone
+    silently invalidates the scaler (ai_service checks the feature count and
+    refuses).
+  - `services/ai_service.py` — the inference service.
+  - `main.py`, `ui/main_window.py`, `config/settings.json` — wiring.
+`/home/tai/yocto/meta-localcustom/recipes-devtools/python/` —
+  `python3-onnxruntime_1.27.0.bb`.
+
+**The one thing left that needs the operator, not the code**
+`settings.json: ai.command_register` is `null`. Nobody knows the PLC address of
+the command register (the HMI polls D4/D5/D6/D120 only). Until it is set, the AI
+infers the operating point from measured voltage — recall ~0.59 instead of
+~0.77, and command-tracking faults cannot be seen at all. This is stated on the
+UI banner at runtime, not hidden.
+
+**Traps**
+- Do not "simplify" the trailing windows in `ai_service._build_features` — they
+  mirror training exactly. A centred window cannot be computed online at all.
+- Do not raise `python3-onnxruntime` to a source build without checking the
+  Python ABI: the vendored binary is cpython-313/aarch64 and poky 5.2.4 ships
+  python 3.13.4. The recipe fails loudly on a mismatch; keep it that way.
+- Every detection number in this repo is
+  `synthetic_overlay_on_real_baseline`. No real fault has ever been recorded.
+
+---
+
+## [2026-08-08] Handoff — retrained on `ai_training_data6/7.csv`
+
+**Read first**: DECISION_LOG [2026-08-08] (four decisions, each with the
+measurement that forced it), then DATASET_ISSUES [2026-08-08], then ERROR_LOG
+E11–E13.
+
+**The single most important fact**: both new acquisition files are strictly
+monotonic UP sweeps of the command register — 832 transitions, **zero
+decreases**. The plant has never been observed decelerating. Every number in
+this repo about the plant model is a one-step fit on acceleration transients
+only. Do not present the identified `A, B` as validated dynamics; the next
+acquisition must include down-steps or a PRBS (OPEN_QUESTIONS #40).
+
+**The feature set did NOT change.** Same 10 features as 2026-08-04. If you are
+diffing this session's changes, the surface looks large but it is confined to
+the reader, the calibration, and the split — see TASK_HISTORY for the audit.
+
+**State of the tree**
+- Data path runs end to end from `raw_source_mapping.yaml: source.files`; the
+  pipeline needs no arguments to reproduce the current dataset.
+- Phase 1 116/116, Phase 2 52/52. `verify_no_plc_writes` clean, artifact
+  verified, advisory smoke satisfies all invariants.
+- Yocto `plc-app` model set replaced and smoke-tested through `ai_service.py`.
+
+**How to re-run everything** (from `mainpro/`):
+```
+rm -f Phase_1_PC_Training/data/historian/ihcs.sqlite
+python -m Phase_1_PC_Training.db.create_historian \
+    --db Phase_1_PC_Training/data/historian/ihcs.sqlite \
+    --signal-registry Phase_1_PC_Training/configs/signal_registry.yaml \
+    --system-parameters Phase_1_PC_Training/configs/system_parameters.yaml
+python -m Phase_1_PC_Training.pipelines.run_pipeline --run-id <id> --profile
+```
+The pipeline reads the file list from `raw_source_mapping.yaml: source.files`,
+ingests one historian run per file, and runs profile → ingest → derive →
+export → dataset → train → identify → inject → evaluate → package. LSTM
+training is ~8 min on a 12-core CPU.
+
+**Traps**
+- **Never carry a command calibration across acquisitions.** The register
+  scaling changed between data4 and data6/7 with no explanation (OPEN_QUESTIONS
+  #39). It is re-measured per file set; `setpoint_rpm` and therefore
+  `tracking_error_rpm` — a model feature — are built from it.
+- **The lookup clamps outside register 2780–3200** and does not error. A future
+  file commanding 3500 reads as 964 RPM. Pinned by a test; re-measure first.
+- **`dataset_frame.csv` is the frame `split_index.npz` is numbered against**, not
+  `timeseries_wide.csv` (the builder's resample adds 85 rows). Both evaluators
+  now raise on a length mismatch rather than falling back — do not "fix" that
+  by restoring a fallback, it is what hid E12.
+- **Do not compare precision across runs without the base rate.** Episodes are
+  scaled to 15% of test rows; the realised figure is in
+  `reports/eval_fault_injection.json: anomalous_fraction_of_test`.
+- **Do not simplify `splitting.segment_ids` back to an int64 cast.** pandas 2
+  preserves the column's unit; this data is `datetime64[us]` and a hard-coded
+  `/1e9` silently scaled every gap by 1000 (E11).
+- The five deployed model files are ONE SET. `ai_service.py` checks the feature
+  count and refuses a mismatch, but it cannot detect a stale scaler with a
+  matching width.
+- Every detection number remains `synthetic_overlay_on_real_baseline`.
+
+**Next**
+1. Acquire a bidirectional / PRBS run (#40) and re-identify.
+2. Explain the register scaling change (#39) against the drive parameter.
+3. Agree a reporting base rate for detection metrics (#41).
+4. `settings.json: ai.command_register` is still `null` — unchanged from
+   2026-08-05, still costs recall (~0.59 vs ~0.77 in degraded mode).
+
+---
+
+## [2026-08-09] Handoff — documentation session
+
+**What changed**: one new file, `docs/technical/MODULE_REFERENCE.md`. No code,
+config, model, artifact or test was touched.
+
+**Read it first if you are new to the repo.** It is the only document that
+describes the system as the code actually implements it. `ARCHITECTURE.md` is
+stale (PPO + PID) and will mislead you.
+
+**Three facts it pins down**, because each was found being described wrongly:
+1. The anomaly LSTM does **next-step prediction**: input `(B, 49, 10)`, target the
+   50th timestep, `anomaly_score` = MSE of that step. `window_config.json` = 49 is
+   the ONNX width; `observation_config.json` = 50 is the data window length.
+   The "20" that circulates is the `smoke_test` block of `lstm_anomaly.yaml`.
+2. The MPC manipulates **voltage** (`u = voltage_v`, 0–24.8 V, Δu ±1.273 V/tick).
+   RPM appears only after `inference_engine.py:190` converts at 39.2742 RPM/V for
+   the operator-facing fields and the safety envelope.
+3. No PID, no servo, no RL in the active system.
+
+**Still open and now written down in one place** (`MODULE_REFERENCE.md` §12):
+unidirectional excitation (#40) is still the top blocker, register scaling change
+unexplained (#39), detection metrics still synthetic-overlay, `rho_I` too weak to
+bind (#35), `ai.command_register` still null, and the PID/servo contract mismatch
+which needs an owner decision before anyone edits Invariant 6 or
+`manifest.control_role`.
+
+**Trap for the next agent**: do not "fix" the 49 vs 50 discrepancy in the artifact
+configs. They are different quantities and both are correct.

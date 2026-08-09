@@ -6,7 +6,9 @@ HOMEPAGE = "https://osqp.org/"
 LICENSE = "Apache-2.0"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7cacdbeed46a0096b10"
 
-# [TBD — verify on walnascar that this recipe is needed]
+# Commissioning note: verify on walnascar whether ``meta-openembedded/meta-python``
+# already ships ``python3-osqp``. As of 2026-05-19 this recipe is the local
+# fallback; sha256 is pinned to the upstream PyPI sdist for 1.1.1.
 # Order of preference at build time:
 #   1) If ``meta-openembedded/meta-python`` already ships ``python3-osqp`` on
 #      the walnascar branch, set ``BBMASK`` on this file in ``local.conf`` and
@@ -21,7 +23,8 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7ca
 inherit setuptools3 python3native
 
 SRC_URI = "https://files.pythonhosted.org/packages/source/o/osqp/osqp-${PV}.tar.gz"
-SRC_URI[sha256sum] = "[TBD — fill in from PyPI sdist checksum at build time]"
+# sha256 verified against PyPI on 2026-05-19 for osqp-1.1.1.tar.gz
+SRC_URI[sha256sum] = "1719e6a88f2ec2bd5dab06131331d1433152fb222372832727d9eb5604d7acf4"
 
 S = "${WORKDIR}/osqp-${PV}"
 

@@ -42,9 +42,11 @@ def test_all_tables_exist(tmp_db):
 
 def test_canonical_signals_seeded(tmp_db):
     required = [
-        "setpoint_rpm", "speed_rpm", "current_a", "temp_c", "voltage_v",
-        "load_torque_est_nm", "tracking_error_rpm",
-        "setpoint_delta_rpm", "speed_delta_rpm",
+        # [2026-08-04] temp_c / load_torque_est_nm / setpoint_delta_rpm removed —
+        # degenerate on real data, see REAL_DATASET_FEATURE_SPEC.md §5.
+        "setpoint_rpm", "speed_rpm", "current_a", "voltage_v",
+        "tracking_error_rpm", "speed_delta_rpm",
+        "current_lp15_a", "current_ripple_a", "speed_per_volt_rpm_v",
     ]
     with sqlite3.connect(tmp_db) as conn:
         names = {
@@ -56,8 +58,8 @@ def test_canonical_signals_seeded(tmp_db):
 
 
 def test_derived_signals_have_definitions(tmp_db):
-    derived = ["tracking_error_rpm", "load_torque_est_nm",
-               "setpoint_delta_rpm", "speed_delta_rpm"]
+    derived = ["tracking_error_rpm", "speed_delta_rpm",
+               "current_lp15_a", "current_ripple_a", "speed_per_volt_rpm_v"]
     with sqlite3.connect(tmp_db) as conn:
         for name in derived:
             sig_id = get_signal_id(conn, name)
@@ -72,7 +74,7 @@ def test_derived_signals_have_definitions(tmp_db):
 
 def test_system_parameters_seeded(tmp_db):
     required_keys = ["Kt", "no_load_current_a", "rated_current_a",
-                     "max_safe_current_a", "max_safe_temp_c"]
+                     "max_safe_current_a"]
     with sqlite3.connect(tmp_db) as conn:
         keys = {
             row[0]
@@ -84,7 +86,7 @@ def test_system_parameters_seeded(tmp_db):
 
 def test_measured_vs_derived_flags(tmp_db):
     with sqlite3.connect(tmp_db) as conn:
-        for name in ("tracking_error_rpm", "load_torque_est_nm"):
+        for name in ("tracking_error_rpm", "current_lp15_a"):
             row = conn.execute(
                 "SELECT measured_or_derived FROM signals WHERE canonical_name=?",
                 (name,),

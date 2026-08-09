@@ -119,7 +119,7 @@ def _build_manifest(config: dict, created_at: str) -> dict:
                 "constraints": "mpc/constraints.json",
                 "horizon_config": "mpc/horizon_config.json",
                 "safety_envelope": "mpc/safety_envelope.json",
-                "purpose": "pid_setpoint_recommendation",
+                "purpose": "command_setpoint_recommendation",
             },
         },
         "preprocessing": {

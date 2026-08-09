@@ -3,6 +3,7 @@
 import argparse
 import copy
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -146,6 +147,7 @@ def _train_reconstruction(model, train_windows, val_windows,
 
     val_t = torch.from_numpy(val_windows).to(device)
 
+    t_start = time.monotonic()
     best_val = float("inf")
     best_state = None
     no_improve = 0
@@ -188,9 +190,22 @@ def _train_reconstruction(model, train_windows, val_windows,
             no_improve = 0
         else:
             no_improve += 1
-            if no_improve >= patience:
-                print(f"  Early stop at epoch {epoch + 1}")
-                break
+
+        # Progress line. A full CPU run on the 35k-window dataset takes tens of
+        # minutes; without this the process is silent from start to finish and
+        # there is no way to tell training from a hang.
+        print(
+            f"  epoch {epoch + 1:3d}/{epochs}  train={train_loss:.6f}  "
+            f"val={val_loss:.6f}  best={best_val:.6f}  "
+            f"lr={optimizer.param_groups[0]['lr']:.2e}  "
+            f"no_improve={no_improve}/{patience}  "
+            f"[{time.monotonic() - t_start:.0f}s]",
+            flush=True,
+        )
+
+        if no_improve >= patience:
+            print(f"  Early stop at epoch {epoch + 1}")
+            break
 
     # Restore best weights — critical for anti-overfitting
     if best_state is not None:

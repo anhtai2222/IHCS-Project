@@ -76,6 +76,18 @@ Phase_1_PC_Training/data/interim/*
 # Trained models (state dicts, ONNX exports, identification outputs)
 Phase_1_PC_Training/models/**
 
+# ...except the hand-authored MPC tuning configs, which live alongside the
+# generated plant_model_ss.npz because package_for_raspi.py reads all five from
+# one directory (`paths.mpc_dir`). These four are SOURCE, not build output: they
+# carry the Q/R/rho tuning and the constraint limits. Without this exception a
+# fresh clone loses them and the exporter silently substitutes its built-in
+# 1.5 kW-servo defaults (u_max 3000 RPM, I_max 10 A) into the Pi artifact.
+# See DECISION_LOG.md [2026-07-28].
+!Phase_1_PC_Training/models/cost_weights.json
+!Phase_1_PC_Training/models/constraints.json
+!Phase_1_PC_Training/models/horizon_config.json
+!Phase_1_PC_Training/models/safety_envelope.json
+
 # Exported Raspberry Pi artifact bundles + releases (tarballs)
 Phase_1_PC_Training/artifacts/**
 

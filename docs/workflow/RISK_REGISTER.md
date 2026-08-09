@@ -86,3 +86,62 @@ _Append-only. Add new entries at the bottom._
 - **Description**: Real PLC data may produce state vectors outside the synthetic training distribution, causing QP infeasibility (Invariant 15 → block advisory). If this happens frequently, the operator gets no recommendations and the system is effectively offline.
 - **Mitigation**: Track `mpc_solver_status` distribution at runtime via the audit log. Soft-constraint slacks (ρ_I, ρ_T) should keep infeasibility rare. If high infeasibility rate is observed, widen constraint bounds and re-identify plant.
 - **Status**: Open
+
+### [2026-07-28] Models trained on generated dynamics, not observed dynamics
+- **Likelihood**: Certain (this is the current state, not a possibility)
+- **Impact**: High
+- **Description**: The supplied acquisition file is white noise (see
+  DATASET_ISSUES [2026-07-28]), so every trained artifact — the LSTM anomaly
+  model, its thresholds, and the MPC plant model — describes a plant model
+  written in `synthesize_dataset.py`, not the real conveyor. The measured
+  *ranges*, *command alphabet* and *sample period* are real; the *dynamics* are
+  not. Reported detection rates and R² values therefore measure how well the
+  models learned a process we specified, and are an upper bound on real
+  performance.
+- **Mitigation**: The provenance is stamped into every generated report
+  (`raw_feature_profile.md` says `usable_as_training_timeseries: false`;
+  `plant_id_report.md` names its data source). The whole chain re-runs on real
+  logs with no code change — `identify_plant --data-csv` and the ingest path
+  both take real CSVs. **Do not quote these metrics in the thesis as
+  hardware-validated performance.**
+- **Status**: Open — closes only when genuine PLC logs are available.
+
+### [2026-07-28] Silently degenerate features are not detected by the pipeline
+- **Likelihood**: Medium
+- **Impact**: Medium
+- **Description**: Two features were found dead or near-dead *after* they had
+  been through ingest, derive, export and windowing without a single warning:
+  `load_torque_est_nm` was identically zero under the old motor constants, and
+  `tracking_error_integral_rpm_s` was pinned at its clamp for 93.7% of samples.
+  Both were caught only by an ad-hoc manual audit. Any future config change can
+  reintroduce the same class of fault.
+- **Mitigation**: Short term — `build_lstm_dataset.py` writes
+  `data_quality_report.json` with per-feature min/max/mean; check it after every
+  build. Proper fix — add a constant/degenerate-column guard to
+  `build_lstm_dataset.py` that fails the build when a feature has zero variance
+  or a modal value above ~50%. Not implemented yet.
+- **Status**: Open
+
+### [2026-07-28] MPC soft constraints are effectively inert
+- **Likelihood**: Certain
+- **Impact**: Low (with current protections) / Medium (if relied upon)
+- **Description**: `rho_I`/`rho_T` had to be set ~4 orders below their
+  physically meaningful values to keep the QP solvable inside the 10 ms budget
+  (DECISION_LOG [2026-07-28]). The slack variables report constraint violations
+  accurately but do not make the controller avoid them.
+- **Mitigation**: Protection comes from the hard input bound `u_max`, from
+  `safety_envelope.py`, and from Invariant 15 — all unchanged and tested. Do not
+  describe the soft constraints as enforcing current/temperature limits in the
+  thesis. Proper fix is per-state QP scaling (OPEN_QUESTIONS #35).
+- **Status**: Open
+
+---
+
+## [2026-08-08] Risks from the `ai_training_data6/7.csv` retrain
+
+| # | Risk | Likelihood | Impact | Evidence | Mitigation |
+|---|---|---|---|---|---|
+| R14 | **Detector alarms on legitimate command changes.** Training data steps the register 1 count / 15–26 s (~2 RPM), so any realistic speed change is out of distribution. A +48 RPM change over 10 s peaks at MSE 1.81 vs a 0.992 warning threshold. | **Certain** — measured | High: operator loses trust in the alarm on day one | DATASET_ISSUES [2026-08-08] #6 | Short term: hold the command steady during demos, or change in ≤10-count steps over ≥5 s; document the ~17 RPM / 5 s envelope. Correct fix: acquire data containing real step changes (#40). |
+| R15 | **Plant model has never seen deceleration.** 832 register transitions across both files, zero decreases. | Certain — measured | High for MPC: `A, B` describe deceleration only by assuming linearity, and friction is not symmetric | DATASET_ISSUES [2026-08-08] #1 | Bidirectional or PRBS acquisition before any closed-loop use (#40). MPC remains advisory-only, so no autonomous action rests on it today. |
+| R16 | **Command calibration is not portable between acquisitions.** Register ~3200 gave 20.63 V on data4 and 23.94 V on data6/7, unexplained. | High | High: `setpoint_rpm` and `tracking_error_rpm` (a model feature) are built from it | DATASET_ISSUES [2026-08-08] #3 | Re-measure per file set; never carry anchors across. Explain against the drive parameter at commissioning (#39). |
+| R17 | **Detection precision is base-rate dependent and easily misread.** 0.688 here vs 0.871 on 2026-08-05 reflects a 17.6% vs 58.7% base rate, not a worse detector. | Medium | Medium: a thesis figure could be quoted misleadingly | MODEL_EXPERIMENT_LOG [2026-08-08] | Base rate is now written into `eval_fault_injection.json` and must be quoted with precision. Agree a convention (#41). |

@@ -20,18 +20,68 @@ split:
   # Split by time order (no shuffling — prevents leakage)
   shuffle: false
 
+  # [2026-08-08] `blocked` instead of a contiguous tail. Both files in the
+  # 2026-08-07 acquisition sweep the command register monotonically from 2780
+  # to 3200 and never step back down, so a contiguous 70/15/15 split trains on
+  # 115-600 RPM and tests on 830-993 RPM — the test set contains no operating
+  # point the training set covers, and the score measures extrapolation.
+  # `blocked` cycles whole blocks through train/val/test so every split spans
+  # the full range. Same remedy already used by identify_plant on this rig
+  # (DECISION_LOG [2026-08-04]); rationale in datasets/splitting.py.
+  #
+  # Set to `temporal` to reproduce the pre-2026-08-08 behaviour, which is also
+  # the honest choice once an acquisition covers the range in every split.
+  strategy: blocked
+  n_blocks: 100          # ~168 rows/block on the current 16.8k-row series
+  cycle_blocks: 20       # 70/15/15 lands exactly on 14/3/3 whole blocks
+
+  # Rows dropped at the start of every run so no window reaches across a split
+  # boundary or an acquisition gap. Must be >= window_size to work at all.
+  purge_samples: 50
+
+  # A jump larger than this starts a new segment; windows never span one.
+  # The series contains a 212 s hole inside ai_training_data7.csv and a 997 s
+  # gap between the two files.
+  max_segment_gap_s: 5.0
+
 window:
-  window_size: 50       # Number of timesteps per window
+  window_size: 50       # Number of timesteps per window (50 s at 1 Hz)
   stride: 1             # Step between windows
-  # Features used in LSTM windows (must match signal_registry)
+  # Features used in LSTM windows (must match signal_registry).
+  #
+  # [2026-08-04] 12 -> 10, revised against the REAL acquisition file
+  # `ai_training_data4.csv`. Authority: docs/technical/REAL_DATASET_FEATURE_SPEC.md
+  # (approved 2026-08-04). Five of the previous twelve were measurably
+  # degenerate on real data and were removed:
+  #   temp_c                        — no sensor; the I2R estimate moves 0.54 degC
+  #                                   over the entire 7.7 h run
+  #   load_torque_est_nm            — corr 0.9886 with current_a, 12.9% clipped
+  #   mech_power_w, efficiency_est  — inherit that estimate; efficiency hit 1.296
+  #   tracking_error_integral_rpm_s — unbounded drift, std 571 rpm*s
+  #
+  # Admission rule: computable from the four ingested channels plus declared
+  # constants; not a linear function of a feature already present; and not
+  # degenerate on this file (not near-constant, |r| <= 0.97 against every other
+  # feature, physically valid).
+  #
+  # CAUSALITY: current_lp15_a and current_ripple_a use TRAILING windows. Phase 2
+  # builds its input one sample at a time from an observation dict, so a centred
+  # window could not be computed at runtime.
+  #
+  # Changing this list changes the ONNX input width and the artifact's
+  # preprocessing/feature_list.json. Phase 2's inference engine reads that file
+  # and adapts, but the artifact must be re-exported for the change to take.
   features:
-    - setpoint_rpm
+    - setpoint_rpm            # calibrated operating point of the command register
     - speed_rpm
-    - tracking_error_rpm
-    - current_a
-    - temp_c
-    - voltage_v
-    - load_torque_est_nm
+    - voltage_v               # realised actuation (saturates at the 24.8 V rail)
+    - current_a               # raw — keeps fast fault transients
+    - current_lp15_a          # 15 s trailing mean — the load-carrying component
+    - tracking_error_rpm      # deviation from the level's own nominal
+    - accel_rpm_s
+    - power_w                 # voltage_v * current_a
+    - speed_per_volt_rpm_v    # mechanical-health ratio; |r| <= 0.17 vs all others
+    - current_ripple_a        # 15 s trailing std — roughness, not magnitude
 
 scaler:
   # Fitted on train split only

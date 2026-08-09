@@ -1,4 +1,12 @@
-"""Build ML-ready sliding-window datasets from the wide time-series CSV."""
+"""Build ML-ready sliding-window datasets from the wide time-series CSV.
+
+[2026-08-08] Split assignment and windowing moved into ``splitting.py`` and are
+now gap-aware. Two properties of the 2026-08-07 acquisition forced it: the
+series contains real holes (a 212 s gap inside one file, 16.6 minutes between
+the two), and both files are monotonic command ramps, so a contiguous tail
+split produced a test set whose operating range did not overlap the training
+set's. See ``splitting.py`` for the full argument and DECISION_LOG [2026-08-08].
+"""
 
 import argparse
 import json
@@ -10,6 +18,8 @@ import numpy as np
 import pandas as pd
 import yaml
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
+
+from Phase_1_PC_Training.datasets import splitting
 
 
 def build_lstm_dataset(config_path: str) -> dict:
@@ -55,59 +65,101 @@ def build_lstm_dataset(config_path: str) -> dict:
     if len(df_feat) == 0:
         raise ValueError("No data remaining after preprocessing")
 
-    # 4. Time-ordered split (no shuffle)
+    # 4. Split assignment
     n = len(df_feat)
-    train_frac = cfg["split"]["train_frac"]
-    val_frac = cfg["split"]["val_frac"]
+    split_cfg = cfg["split"]
+    train_frac = split_cfg["train_frac"]
+    val_frac = split_cfg["val_frac"]
+    test_frac = split_cfg.get("test_frac", 1.0 - train_frac - val_frac)
+    strategy = split_cfg.get("strategy", "temporal")
 
-    train_end = int(n * train_frac)
-    val_end = train_end + int(n * val_frac)
-
-    train_df = df_feat.iloc[:train_end].reset_index(drop=True)
-    val_df = df_feat.iloc[train_end:val_end].reset_index(drop=True)
-    test_df = df_feat.iloc[val_end:].reset_index(drop=True)
-
-    # 5. Fit scaler on TRAIN only
-    scaler_method = cfg.get("scaler", {}).get("method", "standard")
-    scaler = StandardScaler() if scaler_method == "standard" else MinMaxScaler()
-
-    train_values = train_df[features].fillna(0.0).values
-    scaler.fit(train_values)
-
-    # 6. Transform all splits
-    def _transform(df_split: pd.DataFrame) -> np.ndarray:
-        return scaler.transform(df_split[features].fillna(0.0).values).astype(np.float32)
-
-    train_scaled = _transform(train_df)
-    val_scaled = _transform(val_df)
-    test_scaled = _transform(test_df)
-
-    # 7. Sliding windows
     window_size = int(cfg["window"]["window_size"])
     stride = int(cfg["window"]["stride"])
 
-    train_windows = _make_windows(train_scaled, window_size, stride)
-    val_windows = _make_windows(val_scaled, window_size, stride)
-    test_windows = _make_windows(test_scaled, window_size, stride)
+    # Segment boundaries come from the timestamps, not from the file layout, so
+    # a hole inside one acquisition is treated exactly like the gap between two.
+    max_gap_s = float(split_cfg.get("max_segment_gap_s", 5.0))
+    seg_ids = splitting.segment_ids(
+        df_feat["timestamp_utc"].to_numpy(), max_gap_s=max_gap_s
+    )
+
+    if strategy == "blocked":
+        codes = splitting.blocked_split_codes(
+            n, train_frac, val_frac, test_frac,
+            n_blocks=int(split_cfg.get("n_blocks", 100)),
+            cycle_blocks=int(split_cfg.get("cycle_blocks",
+                                           splitting.DEFAULT_CYCLE_BLOCKS)),
+        )
+    elif strategy == "temporal":
+        codes = splitting.temporal_split_codes(n, train_frac, val_frac)
+    else:
+        raise ValueError(
+            f"dataset.yaml split.strategy={strategy!r} (expected 'blocked' or 'temporal')"
+        )
+
+    # Purge the head of every run so no window straddles a split boundary. The
+    # segment ids are folded in here too, which is what keeps windows off the
+    # acquisition gaps.
+    purge = int(split_cfg.get("purge_samples", window_size))
+    codes = splitting.purge_run_starts(codes, seg_ids, purge)
+
+    # 5. Fit scaler on TRAIN rows only
+    scaler_method = cfg.get("scaler", {}).get("method", "standard")
+    scaler = StandardScaler() if scaler_method == "standard" else MinMaxScaler()
+
+    all_values = df_feat[features].fillna(0.0).values
+    scaler.fit(all_values[codes == splitting.TRAIN])
+
+    # 6. Transform the whole frame once; windows are cut out of it per split.
+    scaled = scaler.transform(all_values).astype(np.float32)
+
+    # 7. Sliding windows, confined to runs
+    windows = {}
+    starts = {}
+    for name, code in splitting.SPLIT_CODES.items():
+        runs = splitting.split_runs(codes, seg_ids, code)
+        windows[name], starts[name] = splitting.windows_from_runs(
+            scaled, runs, window_size, stride
+        )
 
     # 8. Save outputs
-    np.savez_compressed(str(out_dir / "train_windows.npz"), windows=train_windows)
-    np.savez_compressed(str(out_dir / "val_windows.npz"), windows=val_windows)
-    np.savez_compressed(str(out_dir / "test_windows.npz"), windows=test_windows)
+    for name in ("train", "val", "test"):
+        np.savez_compressed(
+            str(out_dir / f"{name}_windows.npz"),
+            windows=windows[name],
+            # Row index of each window's first sample in the full series. The
+            # evaluator aligns labels through these; a single offset only works
+            # while a split is one contiguous block.
+            start_rows=starts[name],
+        )
+    np.savez_compressed(
+        str(out_dir / "split_index.npz"), codes=codes, segment_ids=seg_ids
+    )
+
+    # The exact frame the split indexes. `df_feat` is the wide CSV AFTER
+    # resampling and NaN-dropping, so its row numbering is not the CSV's: on the
+    # 2026-08-07 acquisition the resample adds 85 forward-filled rows. Every
+    # consumer of `split_index.npz` must therefore read this file, not
+    # `timeseries_wide.csv`, or its row indices are shifted against the split.
+    df_feat.to_csv(out_dir / "dataset_frame.csv", index=False)
 
     _save_scaler(scaler, scaler_method, features, out_dir)
-    _save_metadata(cfg, features, n, train_end, val_end, window_size, stride, out_dir)
+    _save_metadata(cfg, features, n, codes, seg_ids, strategy,
+                   window_size, stride, purge, out_dir)
     _save_quality_report(df_feat, features, out_dir)
     _copy_config_snapshots(cfg, out_dir)
 
     summary = {
         "total_rows": n,
-        "train_rows": len(train_df),
-        "val_rows": len(val_df),
-        "test_rows": len(test_df),
-        "train_windows": len(train_windows),
-        "val_windows": len(val_windows),
-        "test_windows": len(test_windows),
+        "strategy": strategy,
+        "segments": int(seg_ids.max()) + 1 if n else 0,
+        "purged_rows": int((codes == splitting.PURGED).sum()),
+        "train_rows": int((codes == splitting.TRAIN).sum()),
+        "val_rows": int((codes == splitting.VAL).sum()),
+        "test_rows": int((codes == splitting.TEST).sum()),
+        "train_windows": len(windows["train"]),
+        "val_windows": len(windows["val"]),
+        "test_windows": len(windows["test"]),
         "features": features,
         "window_size": window_size,
         "stride": stride,
@@ -126,16 +178,6 @@ def _resample_fill(df: pd.DataFrame, period_ms: int, max_fill_ms: int) -> pd.Dat
     return df.reset_index()
 
 
-def _make_windows(data: np.ndarray, window_size: int,
-                  stride: int) -> np.ndarray:
-    """Create sliding windows of shape (n_windows, window_size, n_features)."""
-    n = len(data)
-    if n < window_size:
-        return np.empty((0, window_size, data.shape[1]), dtype=np.float32)
-    starts = range(0, n - window_size + 1, stride)
-    return np.stack([data[i: i + window_size] for i in starts])
-
-
 def _save_scaler(scaler, method: str, features: list[str],
                  out_dir: Path) -> None:
     info: dict = {"method": method, "features": features}
@@ -150,8 +192,8 @@ def _save_scaler(scaler, method: str, features: list[str],
     (out_dir / "scaler.json").write_text(json.dumps(info, indent=2))
 
 
-def _save_metadata(cfg, features, n_total, train_end, val_end,
-                   window_size, stride, out_dir: Path) -> None:
+def _save_metadata(cfg, features, n_total, codes, seg_ids, strategy,
+                   window_size, stride, purge, out_dir: Path) -> None:
     ts = datetime.now(timezone.utc).isoformat()
 
     (out_dir / "feature_list.json").write_text(
@@ -165,11 +207,24 @@ def _save_metadata(cfg, features, n_total, train_end, val_end,
             "created_at_utc": ts,
         }, indent=2)
     )
+
+    # `train_end_idx`/`val_end_idx` only describe a contiguous split. They are
+    # still written for the temporal strategy, and explicitly null otherwise so
+    # a stale reader fails loudly instead of silently slicing the wrong rows.
+    # `split_index.npz` is the authority in both cases.
+    contiguous = strategy == "temporal"
     (out_dir / "split_config.json").write_text(
         json.dumps({
             "total_rows": n_total,
-            "train_end_idx": train_end,
-            "val_end_idx": val_end,
+            "strategy": strategy,
+            "authority": "split_index.npz",
+            "train_end_idx": (int((codes == splitting.TRAIN).sum())
+                              if contiguous else None),
+            "val_end_idx": (int((codes != splitting.TEST).sum())
+                            if contiguous else None),
+            "purge_samples": purge,
+            "n_segments": int(seg_ids.max()) + 1 if n_total else 0,
+            "rows_per_split": splitting.summarise(codes, seg_ids),
             "train_frac": cfg["split"]["train_frac"],
             "val_frac": cfg["split"]["val_frac"],
             "test_frac": cfg["split"]["test_frac"],

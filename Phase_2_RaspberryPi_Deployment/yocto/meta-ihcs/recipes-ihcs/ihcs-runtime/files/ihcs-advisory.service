@@ -14,10 +14,14 @@ Environment=PYTHONPATH=/opt/ihcs
 Environment=IHCS_ARTIFACT_DIR=/var/lib/ihcs/models
 Environment=IHCS_LOG_DIR=/var/log/ihcs
 
-# [TBD] The production loop entrypoint is not yet defined — see
-# .tasks/017-mpc-controller.md milestone M2/M4. For now we wire the smoke
-# script so the unit is testable end-to-end on the device. Replace with the
-# real loop binary once it lands and document the change in DECISION_LOG.
+# Commissioning deliverable: replace this ExecStart with the production
+# advisory loop once a PLC interface (Modbus/OPC-UA polling) is wired up.
+# Until then the smoke script runs a single inference against the synthetic
+# observation embedded in run_advisory_smoke.py — useful for verifying the
+# unit, ExecStart path, hardening flags, and journald wiring on the device,
+# but NOT a continuous control loop. See
+# `docs/technical/SAFETY_VERIFICATION.md` "Run: 2026-05-19" → row #7 of the
+# deferred-to-commissioning table for the full handoff checklist.
 ExecStart=/usr/bin/python3 -m Phase_2_RaspberryPi_Deployment.scripts.run_advisory_smoke /var/lib/ihcs/models
 
 Restart=on-failure

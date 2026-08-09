@@ -1,14 +1,52 @@
 # signal_registry.yaml — IHCS Canonical Signal Registry
-# Defines all canonical signals, their properties, and model usage.
+# Defines all canonical signals, their properties, and which active model
+# consumes each one.
+#
+# As of 2026-05-17 the PPO setpoint advisor (`ppo_setpoint`) and the LSTM
+# dynamics model (`lstm_dynamics`) were archived (see DECISION_LOG.md
+# [2026-05-17] and archive/ppo_legacy/). The active runtime consumes:
+#   * lstm_anomaly      — anomaly detection (Phase 2)
+#   * mpc_setpoint      — Linear MPC command advisor (Phase 2; plant model
+#                         identified from these signals in Phase 1)
+# `model_usage:` entries below reflect only active consumers.
+#
+# [2026-08-04] REVISED against the real acquisition file `ai_training_data4.csv`.
+# Authority: docs/technical/REAL_DATASET_FEATURE_SPEC.md (approved 2026-08-04).
+# Six signals were REMOVED because they are degenerate on real data — each was
+# silently useless rather than wrong, which is why they survived three audits:
+#
+#   temp_c                        no sensor exists; the I^2R estimate moves
+#                                 0.54 degC across the whole 7.7 h run
+#   load_torque_est_nm            corr 0.9886 with current_a; 12.9% clipped to 0
+#   mech_power_w                  inherits that dead torque estimate
+#   efficiency_est                reached 1.296 — over 100% efficiency
+#   tracking_error_integral_rpm_s unbounded drift, std 571 rpm*s, acf(1) 0.9993
+#   resistance_est_ohm            median 770 ohm vs a 20 ohm winding — it is 1/noise
+#
+# Also removed: tracking_error_pct, setpoint_delta_rpm (99.9% exactly zero on
+# this rig), power_delta_w, thermal_margin_c (no temp_c to take a margin from).
 
 signals:
+  # ------------------------------------------------------------------
+  # MEASURED — the four channels the acquisition file actually contains.
+  # Anything not derivable from these four plus declared constants cannot
+  # be admitted. See raw_source_mapping.yaml for the column map.
+  # ------------------------------------------------------------------
+
   - canonical_name: setpoint_rpm
     unit: rpm
-    description: PID speed reference / command setpoint
+    description: >-
+      Commanded operating point in plant units. On this rig the PLC command
+      register sets motor VOLTAGE, not speed, and saturates at the supply rail,
+      so this signal is produced by the calibrated piecewise lookup in
+      raw_source_mapping.yaml:command_calibration — NOT by a linear scale. The
+      previous linear scale (0.161172 rpm/count) capped it at 621 RPM for a
+      motor that reaches 1082 RPM. Samples repaired by the register despike
+      carry quality 2.
     measured_or_derived: measured
     required: true
     quality_flag_default: 1
-    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    model_usage: [lstm_anomaly, mpc_setpoint]
     fallback_source: hmi_setpoint_log
 
   - canonical_name: speed_rpm
@@ -17,35 +55,151 @@ signals:
     measured_or_derived: measured
     required: true
     quality_flag_default: 1
-    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
+    model_usage: [lstm_anomaly, mpc_setpoint]
     fallback_source: drive_speed_estimate
-
-  - canonical_name: current_a
-    unit: A
-    description: Drive output current
-    measured_or_derived: measured
-    required: true
-    quality_flag_default: 1
-    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
-    fallback_source: phase_current_estimate
-
-  - canonical_name: temp_c
-    unit: degC
-    description: Motor or drive temperature
-    measured_or_derived: measured
-    required: true
-    quality_flag_default: 1
-    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
-    fallback_source: drive_temperature
 
   - canonical_name: voltage_v
     unit: V
-    description: DC bus or supply voltage
+    description: >-
+      Motor TERMINAL voltage — the realised actuation, not an independent supply
+      rail. It tracks the command register and clamps at 24.8 V;
+      corr(voltage_v, speed_rpm) = 0.994 because the rig is open loop
+      (speed = 39.27 RPM/V). Retained despite that collinearity because the
+      residual around the ratio is the fault signal, and because it is the MPC's
+      manipulated variable.
     measured_or_derived: measured
     required: true
     quality_flag_default: 1
-    model_usage: [lstm_dynamics, lstm_anomaly]
+    model_usage: [lstm_anomaly, mpc_setpoint]
     fallback_source: null
+
+  - canonical_name: current_a
+    unit: A
+    description: >-
+      Supply current. Kept in RAW form for fast fault transients. At the native
+      rate it is largely measurement noise (acf(1) = 0.205) — the load-carrying
+      component is exposed separately as current_lp15_a.
+    measured_or_derived: measured
+    required: true
+    quality_flag_default: 1
+    model_usage: [lstm_anomaly]
+    fallback_source: phase_current_estimate
+
+  # ------------------------------------------------------------------
+  # DERIVED — computed by `derive_signals.py` from the channels above plus
+  # constants in `system_parameters.yaml`. Admission rule: not a linear
+  # function of a feature already present, and not degenerate on real data.
+  #
+  # CAUSALITY: all trailing/causal. Phase 2 computes these online from a
+  # single observation dict and cannot see future samples.
+  # ------------------------------------------------------------------
+
+  - canonical_name: tracking_error_rpm
+    unit: rpm
+    description: >-
+      setpoint_rpm - speed_rpm. SEMANTICS CHANGED 2026-08-04: this rig has no
+      closed speed loop, so this is the deviation from the commanded level's own
+      measured steady-state operating point, not a servo error. It remains the
+      strongest single fault feature (std 21.3 RPM, acf(1) 0.407, |r| <= 0.07
+      against speed / voltage / setpoint).
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_anomaly]
+    fallback_source: null
+
+  - canonical_name: accel_rpm_s
+    unit: rpm/s
+    description: >-
+      Angular acceleration = speed_delta_rpm / dt, with dt measured from
+      consecutive sample timestamps. Rate-normalised so the feature stays valid
+      if the logger period changes.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_anomaly]
+    fallback_source: null
+
+  - canonical_name: power_w
+    unit: W
+    description: >-
+      Electrical input power = voltage_v * current_a. Included because a product
+      is not reachable by the model's linear input layer.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_anomaly]
+    fallback_source: null
+
+  - canonical_name: current_lp15_a
+    unit: A
+    description: >-
+      15 s TRAILING mean of current_a. Raw current on this rig is acf(1) = 0.205
+      — noise with the load component buried in it; the trailing mean recovers it
+      (acf(1) = 0.986 at n=15). 15 s is the knee between clearing the noise and
+      smearing the ~5 s transient a jam produces. Also the MPC's second plant
+      state, because raw current is not identifiable.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_anomaly, mpc_setpoint]
+    fallback_source: null
+
+  - canonical_name: current_ripple_a
+    unit: A
+    description: >-
+      15 s TRAILING standard deviation of current_a (acf(1) = 0.978). Separates
+      "noisy current" from "high current" — a distinction the raw channel cannot
+      express, and the signature of commutation or mechanical roughness.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_anomaly]
+    fallback_source: null
+
+  - canonical_name: speed_per_volt_rpm_v
+    unit: rpm/V
+    description: >-
+      speed_rpm / voltage_v, guarded at voltage_v > 1 (reported as 0 when the
+      motor is de-energised, which is a real operating state on this rig — 4
+      commanded stops). Median 39.27 RPM/V, CV 4.6%, and |r| <= 0.17 against
+      EVERY other feature: the most genuinely independent signal in the set. A
+      fall in RPM-per-volt at an unchanged command is what mechanical binding,
+      belt overload or brush wear looks like, and neither speed nor voltage
+      shows it alone.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: [lstm_anomaly]
+    fallback_source: null
+
+  - canonical_name: speed_delta_rpm
+    unit: rpm
+    description: speed_rpm[t] - speed_rpm[t-1] — intermediate for accel_rpm_s.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: []
+    fallback_source: null
+
+  - canonical_name: current_margin_a
+    unit: A
+    description: >-
+      Headroom to the configured limit = max_safe_current_a - current_a. Audit /
+      telemetry signal only; excluded from the feature set because it is a
+      constant minus a channel already present. The hard current block lives in
+      safety_envelope.py.
+    measured_or_derived: derived
+    required: true
+    quality_flag_default: 2
+    model_usage: []
+    fallback_source: null
+
+  # ------------------------------------------------------------------
+  # OPTIONAL — not present in ai_training_data4.csv. Retained so the registry
+  # still describes a fuller PLC installation; `required: false` means the
+  # pipeline runs without them.
+  # ------------------------------------------------------------------
 
   - canonical_name: load_torque_nm
     unit: Nm
@@ -53,52 +207,18 @@ signals:
     measured_or_derived: measured
     required: false
     quality_flag_default: 1
-    model_usage: [lstm_dynamics, ppo_setpoint]
-    fallback_source: load_torque_est_nm
-
-  - canonical_name: load_torque_est_nm
-    unit: Nm
-    description: Estimated torque from current — Kt * max(I - I_no_load, 0)
-    measured_or_derived: derived
-    required: true
-    quality_flag_default: 2
-    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
-    fallback_source: null
-
-  - canonical_name: tracking_error_rpm
-    unit: rpm
-    description: setpoint_rpm - speed_rpm
-    measured_or_derived: derived
-    required: true
-    quality_flag_default: 2
-    model_usage: [lstm_dynamics, lstm_anomaly, ppo_setpoint]
-    fallback_source: null
-
-  - canonical_name: setpoint_delta_rpm
-    unit: rpm
-    description: setpoint_rpm[t] - setpoint_rpm[t-1]
-    measured_or_derived: derived
-    required: true
-    quality_flag_default: 2
-    model_usage: [lstm_dynamics]
-    fallback_source: null
-
-  - canonical_name: speed_delta_rpm
-    unit: rpm
-    description: speed_rpm[t] - speed_rpm[t-1]
-    measured_or_derived: derived
-    required: true
-    quality_flag_default: 2
-    model_usage: [lstm_dynamics]
+    model_usage: []
     fallback_source: null
 
   - canonical_name: pid_output_percent
     unit: percent
-    description: PID controller output percentage
+    description: >-
+      PID controller output percentage. NOT present on this rig — the bench
+      hardware is open loop (see DECISION_LOG.md [2026-08-04]).
     measured_or_derived: measured
     required: false
     quality_flag_default: 1
-    model_usage: [lstm_dynamics, ppo_setpoint]
+    model_usage: []
     fallback_source: null
 
   - canonical_name: operation_mode

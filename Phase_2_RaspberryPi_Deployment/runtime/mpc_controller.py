@@ -32,12 +32,25 @@ import scipy.sparse as sp
 # Match mpc_contract.md state ordering — the identifier saves these names in
 # the .npz metadata; we re-check at load time so a model with reordered states
 # triggers a clear error rather than a silent wrong-axis bug.
-EXPECTED_STATE_NAMES = ["speed_rpm", "current_a", "temp_c"]
-EXPECTED_INPUT_NAMES = ["setpoint_rpm"]
+#
+# [2026-08-04] The plant became 2-state. `temp_c` was dropped because the
+# hardware has no temperature sensor (its I²R stand-in moved 0.54 °C over a
+# 7.70 h run, i.e. the mode was unidentifiable), and raw `current_a` was
+# replaced by the filtered `current_lp15_a` because raw current at acf(1) = 0.205
+# is measurement noise. The manipulated variable is the applied voltage: this
+# rig is open loop and there is no PID tracking a speed setpoint.
+# See docs/technical/REAL_DATASET_FEATURE_SPEC.md and DECISION_LOG [2026-08-04].
+EXPECTED_STATE_NAMES = ["speed_rpm", "current_lp15_a"]
+EXPECTED_INPUT_NAMES = ["voltage_v"]
 
-# Index of the constrained states within the 3-state vector.
-IDX_CURRENT = 1
-IDX_TEMP = 2
+#: State names accepted as "the current state" for the soft current constraint.
+#: Both spellings appear across model generations.
+CURRENT_STATE_ALIASES = ("current_lp15_a", "current_a")
+#: State name carrying temperature, when a plant model has one at all.
+TEMP_STATE_NAME = "temp_c"
+
+# Speed is the controlled output and must lead the state vector.
+IDX_SPEED = 0
 
 # Map of osqp 1.x status strings to a single advisory ``block_reason`` token.
 _BLOCK_REASON_MAP = {
@@ -111,32 +124,74 @@ class MPCController:
         self.x_eq = np.asarray(data["x_eq"], dtype=np.float64).flatten()
         self.u_eq = np.asarray(data["u_eq"], dtype=np.float64).flatten()
         meta_raw = data.get("identification_metadata", None)
+        state_names = list(EXPECTED_STATE_NAMES)
+        input_names = list(EXPECTED_INPUT_NAMES)
         if meta_raw is not None:
             try:
                 meta = json.loads(str(meta_raw))
-                state_names = meta.get("state_names", EXPECTED_STATE_NAMES)
-                input_names = meta.get("input_names", EXPECTED_INPUT_NAMES)
-                if state_names != EXPECTED_STATE_NAMES:
-                    raise MPCSetupError(
-                        f"plant state order {state_names} != expected {EXPECTED_STATE_NAMES}; "
-                        "re-identify the plant before deploying."
-                    )
-                if input_names != EXPECTED_INPUT_NAMES:
-                    raise MPCSetupError(
-                        f"plant input order {input_names} != expected {EXPECTED_INPUT_NAMES}"
-                    )
+                state_names = list(meta.get("state_names", EXPECTED_STATE_NAMES))
+                input_names = list(meta.get("input_names", EXPECTED_INPUT_NAMES))
                 self.r2_below_threshold = bool(meta.get("r2_below_threshold", False))
             except json.JSONDecodeError:
                 self.r2_below_threshold = False
         else:
             self.r2_below_threshold = False
 
+        self.state_names = state_names
+        self.input_names = input_names
+        self._resolve_state_indices(state_names, input_names)
+
+    def _resolve_state_indices(self, state_names: list[str],
+                               input_names: list[str]) -> None:
+        """Locate the constrained states BY NAME rather than by fixed position.
+
+        Previously the indices were hard-coded (current = 1, temp = 2) against a
+        3-state model. Binding them to names keeps the wrong-axis guard — the
+        whole point of the original check — while letting the plant legitimately
+        lose its temperature state, which it did on 2026-08-04 when the rig was
+        confirmed to have no temperature sensor.
+
+        Speed must still lead the vector: it is the controlled output and `C` is
+        built assuming index 0.
+        """
+        if not state_names or state_names[IDX_SPEED] != "speed_rpm":
+            raise MPCSetupError(
+                f"plant state order {state_names} must begin with 'speed_rpm' "
+                "(the controlled output); re-identify the plant before deploying."
+            )
+
+        self.idx_current = next(
+            (state_names.index(n) for n in CURRENT_STATE_ALIASES if n in state_names),
+            None,
+        )
+        if self.idx_current is None:
+            raise MPCSetupError(
+                f"plant state order {state_names} has no current state "
+                f"(expected one of {list(CURRENT_STATE_ALIASES)}); "
+                "the soft current constraint cannot be built."
+            )
+
+        # Optional: absent on hardware without a temperature sensor.
+        self.idx_temp = (
+            state_names.index(TEMP_STATE_NAME)
+            if TEMP_STATE_NAME in state_names else None
+        )
+        self.has_temp_constraint = self.idx_temp is not None
+
+        if len(input_names) != 1:
+            raise MPCSetupError(
+                f"plant input names {input_names}: exactly one input is supported"
+            )
+
     def _load_cost_weights(self) -> None:
         cfg = self._load_json(self.cost_weights_path, "cost_weights")
         self.Q = np.asarray(cfg["Q"], dtype=np.float64)
         self.R = np.asarray(cfg["R"], dtype=np.float64)
         self.rho_I = float(cfg["rho_I"])
-        self.rho_T = float(cfg["rho_T"])
+        # Optional: a plant with no thermal state has no thermal slack to
+        # penalise, so requiring the weight would force every config to
+        # carry a number for a constraint that does not exist.
+        self.rho_T = float(cfg.get("rho_T", 0.0))
 
     def _load_constraints(self) -> None:
         cfg = self._load_json(self.constraints_path, "constraints")
@@ -196,10 +251,15 @@ class MPCController:
         self.n_x = n_x
         self.n_u = n_u
         self.n_y = self.C.shape[0]
-        if n_x < max(IDX_CURRENT, IDX_TEMP) + 1:
+        needed = max(
+            [self.idx_current] + ([self.idx_temp] if self.has_temp_constraint else [])
+        ) + 1
+        if n_x < needed:
             raise MPCSetupError(
-                f"plant has {n_x} states; need indices "
-                f"{IDX_CURRENT} (current) and {IDX_TEMP} (temperature)"
+                f"plant has {n_x} states but constrained-state indices require "
+                f"at least {needed} (current at {self.idx_current}"
+                + (f", temperature at {self.idx_temp}" if self.has_temp_constraint else "")
+                + ")"
             )
 
     # --------------------------------------------------------------- QP build
@@ -210,7 +270,10 @@ class MPCController:
         nv_x = nx * N
         nv_u = nu * N
         nv_eI = N
-        nv_eT = N
+        # No thermal state => no thermal slack variables at all. Carrying N
+        # unconstrained variables that appear in no row would leave the QP with
+        # a rank-deficient P block and cost solve time for nothing.
+        nv_eT = N if self.has_temp_constraint else 0
         nv = nv_x + nv_u + nv_eI + nv_eT
         self._nv = nv
         self._slices = {
@@ -250,7 +313,8 @@ class MPCController:
         eT_base = eI_base + nv_eI
         for k in range(N):
             H[eI_base + k, eI_base + k] += self.rho_I
-            H[eT_base + k, eT_base + k] += self.rho_T
+            if self.has_temp_constraint:
+                H[eT_base + k, eT_base + k] += self.rho_T
 
         # OSQP wants (1/2) z^T P z + q^T z → P = 2H
         self._P = sp.csc_matrix(2.0 * H)
@@ -308,24 +372,29 @@ class MPCController:
 
         # ----- (4) Soft state upper bounds with slack -----
         # δx_k[idx] - ε ≤ X_max - x_eq[idx]  →  l = -∞, u = X_max - x_eq[idx]
-        I_max_dev = self.I_max - self.x_eq[IDX_CURRENT]
-        T_max_dev = self.T_max - self.x_eq[IDX_TEMP]
+        I_max_dev = self.I_max - self.x_eq[self.idx_current]
+        T_max_dev = (
+            self.T_max - self.x_eq[self.idx_temp]
+            if self.has_temp_constraint else None
+        )
         for k in range(N):
             ik1 = k * nx
             # Current row
             row = sp.lil_matrix((1, nv), dtype=np.float64)
-            row[0, ik1 + IDX_CURRENT] = 1.0
+            row[0, ik1 + self.idx_current] = 1.0
             row[0, eI_base + k] = -1.0
             rows.append(row.tocoo())
             l_list.append(np.array([-np.inf]))
             u_list.append(np.array([I_max_dev]))
-            # Temp row
-            row = sp.lil_matrix((1, nv), dtype=np.float64)
-            row[0, ik1 + IDX_TEMP] = 1.0
-            row[0, eT_base + k] = -1.0
-            rows.append(row.tocoo())
-            l_list.append(np.array([-np.inf]))
-            u_list.append(np.array([T_max_dev]))
+            # Temp row — omitted entirely when the plant has no thermal state,
+            # so no slack variable is created that nothing constrains.
+            if self.has_temp_constraint:
+                row = sp.lil_matrix((1, nv), dtype=np.float64)
+                row[0, ik1 + self.idx_temp] = 1.0
+                row[0, eT_base + k] = -1.0
+                rows.append(row.tocoo())
+                l_list.append(np.array([-np.inf]))
+                u_list.append(np.array([T_max_dev]))
 
         # ----- (5) Slack non-negativity: ε ≥ 0 -----
         for k in range(N):
@@ -334,11 +403,12 @@ class MPCController:
             rows.append(row.tocoo())
             l_list.append(np.array([0.0]))
             u_list.append(np.array([np.inf]))
-            row = sp.lil_matrix((1, nv), dtype=np.float64)
-            row[0, eT_base + k] = 1.0
-            rows.append(row.tocoo())
-            l_list.append(np.array([0.0]))
-            u_list.append(np.array([np.inf]))
+            if self.has_temp_constraint:
+                row = sp.lil_matrix((1, nv), dtype=np.float64)
+                row[0, eT_base + k] = 1.0
+                rows.append(row.tocoo())
+                l_list.append(np.array([0.0]))
+                u_list.append(np.array([np.inf]))
 
         self._A_qp = sp.csc_matrix(sp.vstack(rows))
         self._l = np.concatenate(l_list).astype(np.float64)
@@ -427,13 +497,35 @@ class MPCController:
 
         z = np.asarray(result.x, dtype=np.float64).flatten()
         delta_u_first = float(z[u_base])               # δu_0
-        u_next_absolute = self.u_eq[0] + delta_u_first  # absolute setpoint command
+
+        # Clamp to the DECLARED bounds before publishing.
+        #
+        # osqp satisfies constraints only to its convergence tolerance, so the
+        # raw solution can sit marginally outside a hard bound — measured at
+        # 200.006 against a 200.0 rate limit on the 2-state plant. Tiny, but an
+        # advisory that reports a value outside its own declared envelope is
+        # indefensible, and the margin is a solver-conditioning artefact that
+        # will move with the plant model. Clamping makes the published bound
+        # exact and independent of solver tuning; the safety envelope remains
+        # the backstop (defence in depth, Invariant 15).
+        u_prev_dev = float(u_prev) - self.u_eq[0]
+        lo = max(self.u_min - self.u_eq[0], u_prev_dev + self.du_min)
+        hi = min(self.u_max - self.u_eq[0], u_prev_dev + self.du_max)
+        if hi >= lo:
+            delta_u_first = min(max(delta_u_first, lo), hi)
+
+        u_next_absolute = self.u_eq[0] + delta_u_first  # absolute command
 
         # Slack violation at k=0 (most relevant for the next tick)
         eI_base = self._slices["eI"].start
-        eT_base = self._slices["eT"].start
         slack_I = float(z[eI_base])
-        slack_T = float(z[eT_base])
+        # None (not 0.0) when the plant has no thermal state: reporting a
+        # violation of a constraint that does not exist would be a lie, and the
+        # advisory schema distinguishes "no violation" from "not applicable".
+        slack_T = (
+            float(z[self._slices["eT"].start])
+            if self.has_temp_constraint else None
+        )
 
         return {
             "status": status,

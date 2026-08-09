@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.venv/bin/python -c ' *)",
+      "Bash(.venv/bin/python -m pytest Phase_2_RaspberryPi_Deployment/tests/test_mpc_feasibility.py::test_engine_solve_time_under_budget -q)",
+      "Bash(rm -rf /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/fullpro/rpi-plc-hmi/meta-plc/recipes-app/hmi-app/files/artifact)",
+      "Bash(cp -r /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/mainpro/Phase_1_PC_Training/artifacts/ihcs_raspi_policy_0.1.0 /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/fullpro/rpi-plc-hmi/meta-plc/recipes-app/hmi-app/files/artifact)",
+      "Bash(cp /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/mainpro/Phase_2_RaspberryPi_Deployment/runtime/mpc_controller.py /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/mainpro/Phase_2_RaspberryPi_Deployment/runtime/inference_engine.py /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/fullpro/rpi-plc-hmi/meta-plc/recipes-app/hmi-app/files/ihcs/runtime/)",
+      "Bash(rm -f /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/fullpro/rpi-plc-hmi/meta-plc/recipes-app/hmi-app/files/model.onnx /home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/fullpro/rpi-plc-hmi/meta-plc/recipes-app/hmi-app/files/scaler.json)",
+      "Bash(python3 -m py_compile /home/tai/yocto/meta-localcustom/recipes-app/plc-app/files/services/ai_service.py)",
+      "Bash(python3 -m py_compile services/ihcs_bridge.py)",
+      "Bash(/home/tai/vscodemain/Graduate_Project-c6e5f0124314757b3b61a37dc580bd61f96cfef5/mainpro/.venv/bin/python -c ' *)"
+    ]
+  }
+}

@@ -164,23 +164,62 @@ def _seed_signals(conn: sqlite3.Connection, registry_path: str) -> None:
             "parameters_used": json.dumps({}),
             "description": "Difference between setpoint and actual speed",
         },
-        "load_torque_est_nm": {
-            "formula": "Kt * max(current_a - no_load_current_a, 0)",
-            "input_signals": json.dumps(["current_a"]),
-            "parameters_used": json.dumps(["Kt", "no_load_current_a"]),
-            "description": "Estimated torque from current using motor torque constant",
-        },
-        "setpoint_delta_rpm": {
-            "formula": "setpoint_rpm[t] - setpoint_rpm[t-1]",
-            "input_signals": json.dumps(["setpoint_rpm"]),
-            "parameters_used": json.dumps({}),
-            "description": "First difference of setpoint_rpm",
-        },
         "speed_delta_rpm": {
             "formula": "speed_rpm[t] - speed_rpm[t-1]",
             "input_signals": json.dumps(["speed_rpm"]),
             "parameters_used": json.dumps({}),
             "description": "First difference of speed_rpm",
+        },
+        # [2026-07-28] Computed features — see DECISION_LOG.md [2026-07-28].
+        # [2026-08-04] load_torque_est_nm, mech_power_w, efficiency_est,
+        # tracking_error_integral_rpm_s, tracking_error_pct, resistance_est_ohm,
+        # power_delta_w and thermal_margin_c removed: each was measurably
+        # degenerate on the real acquisition file. See
+        # docs/technical/REAL_DATASET_FEATURE_SPEC.md §5.
+        "power_w": {
+            "formula": "voltage_v * current_a",
+            "input_signals": json.dumps(["voltage_v", "current_a"]),
+            "parameters_used": json.dumps({}),
+            "description": "Electrical input power (equals the INA219 power register)",
+        },
+        "accel_rpm_s": {
+            "formula": "speed_delta_rpm / dt",
+            "input_signals": json.dumps(["speed_rpm"]),
+            "parameters_used": json.dumps({}),
+            "description": "Angular acceleration from consecutive speed samples",
+        },
+        "current_lp15_a": {
+            "formula": "trailing_mean(current_a, current_filter_window_s)",
+            "input_signals": json.dumps(["current_a"]),
+            "parameters_used": json.dumps(["current_filter_window_s"]),
+            "description": (
+                "15 s trailing mean of current_a — the load-carrying component. "
+                "Raw current is acf(1)=0.205 on this rig, i.e. mostly noise."
+            ),
+        },
+        "current_ripple_a": {
+            "formula": "trailing_std(current_a, current_filter_window_s)",
+            "input_signals": json.dumps(["current_a"]),
+            "parameters_used": json.dumps(["current_filter_window_s"]),
+            "description": (
+                "15 s trailing standard deviation of current_a — separates "
+                "noisy current from high current."
+            ),
+        },
+        "speed_per_volt_rpm_v": {
+            "formula": "speed_rpm / voltage_v  (0 when voltage_v <= 1)",
+            "input_signals": json.dumps(["speed_rpm", "voltage_v"]),
+            "parameters_used": json.dumps({}),
+            "description": (
+                "Mechanical-health ratio. Median 39.27 rpm/V on this rig and "
+                "|r| <= 0.17 against every other feature."
+            ),
+        },
+        "current_margin_a": {
+            "formula": "max_safe_current_a - current_a",
+            "input_signals": json.dumps(["current_a"]),
+            "parameters_used": json.dumps(["max_safe_current_a"]),
+            "description": "Headroom to the configured current limit (telemetry only)",
         },
     }
 

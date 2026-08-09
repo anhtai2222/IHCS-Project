@@ -1,0 +1,16 @@
+{
+  "_comment": "MPC cost weights, bench conveyor rig (2026-08-05). Cost = e'Qe [RPM^2] + du'R du [V^2] + rho_I*eps_I^2 [A^2].",
+  "_R_derivation": "R RESCALED 0.5 -> 771.2 because the input unit changed from RPM to VOLTS. Keeping R = 0.5 would have made the move-suppression term 1542x weaker than it was tuned to be (39.2742^2), because the same physical step is a ~39x smaller number in volts. R_V = R_RPM * rpm_per_volt^2 = 0.5 * 39.2742^2 = 771.2 reproduces the previous control effort exactly.",
+  "_rho_I_note": "Unchanged at 1e3, and still too weak to make the controller trade tracking away to avoid the current limit - the cost mixes RPM^2 with A^2. It reports violations accurately; protection rests on the hard u_max bound and safety_envelope.py. OPEN_QUESTIONS #35. rho_T was REMOVED: there is no thermal state to penalise.",
+  "Q": [
+    [
+      1.0
+    ]
+  ],
+  "R": [
+    [
+      771.2
+    ]
+  ],
+  "rho_I": 1000.0
+}

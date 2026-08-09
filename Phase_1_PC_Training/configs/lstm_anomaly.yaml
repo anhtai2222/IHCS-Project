@@ -2,7 +2,11 @@
 
 model:
   name: lstm_anomaly
-  input_size: 7
+  # Informational only — the trainer takes the true width from the .npz windows.
+  # Kept in sync with dataset.yaml:window.features (10 as of 2026-08-04 —
+  # feature set revised against the real acquisition file; see
+  # docs/technical/REAL_DATASET_FEATURE_SPEC.md).
+  input_size: 10
   hidden_size: 128       # increased from 64 for GPU capacity
   num_layers: 2
   dropout: 0.3           # increased from 0.1 to reduce overfitting
@@ -37,5 +41,5 @@ smoke_test:
   enabled: true
   n_samples: 200
   window_size: 20
-  n_features: 7
+  n_features: 10
   epochs: 2

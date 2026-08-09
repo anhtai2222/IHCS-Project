@@ -1,4 +1,12 @@
-"""Tests for the Linear MPC controller (M2)."""
+"""Tests for the Linear MPC controller (M2).
+
+[2026-08-04] Updated for the 2-state plant. The identified model is now
+x = [speed_rpm, current_lp15_a] with u = voltage_v — `temp_c` was dropped
+because the hardware has no temperature sensor. The controller still supports
+a thermal state when a plant model carries one (`has_temp_constraint`), and
+`test_mpc_temp_constraint_optional` pins both branches.
+See docs/technical/REAL_DATASET_FEATURE_SPEC.md.
+"""
 
 from __future__ import annotations
 
@@ -74,12 +82,14 @@ def _make_mpc(arts):
 
 def test_mpc_loads_all_dimensions_correctly(mpc_artifacts):
     mpc = _make_mpc(mpc_artifacts)
-    assert mpc.n_x == 3
+    assert mpc.n_x == 2
     assert mpc.n_u == 1
     assert mpc.n_y == 1
     assert mpc.N == 20
-    assert mpc.A.shape == (3, 3)
-    assert mpc.B.shape == (3, 1)
+    assert mpc.A.shape == (2, 2)
+    assert mpc.B.shape == (2, 1)
+    assert mpc.state_names == ["speed_rpm", "current_lp15_a"]
+    assert mpc.has_temp_constraint is False
 
 
 def test_mpc_missing_plant_raises(tmp_path):
@@ -111,7 +121,7 @@ def test_mpc_horizon_dt_must_match_plant_dt(mpc_artifacts):
 def test_mpc_solves_at_operating_point(mpc_artifacts):
     mpc = _make_mpc(mpc_artifacts)
     result = mpc.compute(
-        x0=np.array([1500.0, 0.5, 25.0]),
+        x0=np.array([1500.0, 0.5]),
         r=1500.0,
         u_prev=1500.0,
     )
@@ -126,7 +136,7 @@ def test_mpc_solves_at_operating_point(mpc_artifacts):
 def test_mpc_solves_under_step_reference(mpc_artifacts):
     mpc = _make_mpc(mpc_artifacts)
     result = mpc.compute(
-        x0=np.array([1500.0, 0.5, 25.0]),
+        x0=np.array([1500.0, 0.5]),
         r=1600.0,
         u_prev=1500.0,
     )
@@ -142,7 +152,7 @@ def test_mpc_respects_input_bounds(mpc_artifacts):
     mpc = _make_mpc(mpc_artifacts)
     # Drive far above max — solver must clamp to u_max via the hard bound
     result = mpc.compute(
-        x0=np.array([1500.0, 0.5, 25.0]),
+        x0=np.array([1500.0, 0.5]),
         r=10000.0,
         u_prev=2950.0,
     )
@@ -155,11 +165,11 @@ def test_mpc_solve_time_under_budget(mpc_artifacts):
     mpc = _make_mpc(mpc_artifacts)
     # Warm up
     for _ in range(5):
-        mpc.compute(x0=np.array([1500.0, 0.5, 25.0]), r=1500.0, u_prev=1500.0)
+        mpc.compute(x0=np.array([1500.0, 0.5]), r=1500.0, u_prev=1500.0)
     # Measure 20 consecutive warm-started solves
     times = []
     for _ in range(20):
-        r = mpc.compute(x0=np.array([1502.0, 0.55, 25.5]), r=1530.0, u_prev=1510.0)
+        r = mpc.compute(x0=np.array([1502.0, 0.55]), r=1530.0, u_prev=1510.0)
         times.append(r["solve_ms"])
     # Budget: < 10 ms on Pi 4. Dev machine should be < 2 ms.
     p95 = float(np.percentile(times, 95))
@@ -171,7 +181,7 @@ def test_mpc_warm_start_does_not_degrade_solution(mpc_artifacts):
     # Repeated solves at the same operating point should converge consistently
     last_u = None
     for _ in range(5):
-        r = mpc.compute(x0=np.array([1500.0, 0.5, 25.0]), r=1500.0, u_prev=1500.0)
+        r = mpc.compute(x0=np.array([1500.0, 0.5]), r=1500.0, u_prev=1500.0)
         assert r["status"] == "solved"
         if last_u is not None:
             assert abs(r["u_next"] - last_u) < 1e-2
@@ -202,7 +212,7 @@ def test_mpc_returns_block_reason_on_infeasibility(mpc_artifacts):
     # the rate constraint at step 0 cannot satisfy "δu_0 in [u_min, u_max] AND
     # δu_0 − δu_prev in [du_min, du_max]" simultaneously.
     result = mpc.compute(
-        x0=np.array([1500.0, 0.5, 25.0]),
+        x0=np.array([1500.0, 0.5]),
         r=1500.0,
         u_prev=2500.0,    # creates δu_prev too far from the allowed δu_0
     )
@@ -226,7 +236,7 @@ def test_mpc_no_stale_recommendation_when_blocked(mpc_artifacts):
     }))
     mpc = _make_mpc(mpc_artifacts)
     result = mpc.compute(
-        x0=np.array([1500.0, 0.5, 25.0]),
+        x0=np.array([1500.0, 0.5]),
         r=1500.0,
         u_prev=2500.0,
     )

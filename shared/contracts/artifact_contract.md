@@ -70,7 +70,7 @@ Phase_1_PC_Training/artifacts/releases/ihcs_raspi_policy_0.1.0.tar.gz
       "constraints": "mpc/constraints.json",
       "horizon_config": "mpc/horizon_config.json",
       "safety_envelope": "mpc/safety_envelope.json",
-      "purpose": "pid_setpoint_recommendation"
+      "purpose": "command_setpoint_recommendation"
     }
   },
   "preprocessing": {

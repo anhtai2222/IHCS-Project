@@ -46,7 +46,6 @@ def db_and_mapping(tmp_path):
         "SpeedRef": "setpoint_rpm",
         "ActSpeed": "speed_rpm",
         "Current": "current_a",
-        "Temp": "temp_c",
         "Voltage": "voltage_v",
     })
     return db_path, str(mapping_path)
@@ -59,18 +58,18 @@ def test_basic_ingestion(db_and_mapping, tmp_path):
         2026-01-01T00:00:00.000Z,SpeedRef,1500,1,speed_ref
         2026-01-01T00:00:00.000Z,ActSpeed,1488,1,encoder
         2026-01-01T00:00:00.000Z,Current,2.4,1,drive_current
-        2026-01-01T00:00:00.000Z,Temp,43.2,1,motor_temp
         2026-01-01T00:00:00.000Z,Voltage,48.1,1,bus_voltage
     """)
     result = ingest_csv(str(csv_path), db_path, "test_run_001", mapping_path)
-    assert result["ingested"] == 5
+    # 4 channels: the rig has no temperature sensor (temp_c dropped 2026-08-04).
+    assert result["ingested"] == 4
     assert result["errors"] == 0
 
     with sqlite3.connect(db_path) as conn:
         count = conn.execute(
             "SELECT COUNT(*) FROM timeseries_samples WHERE run_id='test_run_001'"
         ).fetchone()[0]
-    assert count == 5
+    assert count == 4
 
 
 def test_minimal_csv_no_quality_column(db_and_mapping, tmp_path):

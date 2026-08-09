@@ -95,7 +95,7 @@ def _make_artifact(tmp_path: Path, plc_write_allowed: bool = False,
                 "constraints": "mpc/constraints.json",
                 "horizon_config": "mpc/horizon_config.json",
                 "safety_envelope": "mpc/safety_envelope.json",
-                "purpose": "pid_setpoint_recommendation",
+                "purpose": "command_setpoint_recommendation",
             },
         },
         "preprocessing": {
@@ -119,7 +119,12 @@ def _make_artifact(tmp_path: Path, plc_write_allowed: bool = False,
               "scale": [1.0] * len(features)}
     (ad / "preprocessing" / "scaler.json").write_text(json.dumps(scaler))
     (ad / "preprocessing" / "signal_registry.json").write_text(json.dumps({"signals": []}))
-    (ad / "preprocessing" / "system_parameters.json").write_text(json.dumps({"Kt": "[TBD]"}))
+    # motor.rpm_per_volt is REQUIRED since 2026-08-05: the MPC's manipulated
+    # variable is voltage, and the engine converts it to the RPM the advisory
+    # contract publishes. A fixture without it must fail loudly, not default.
+    (ad / "preprocessing" / "system_parameters.json").write_text(json.dumps({
+        "motor": {"rpm_per_volt": 39.2742, "Kt": "[TBD]"},
+    }))
     obs_cfg = {"features": features, "window_size": 50, "stride": 1}
     (ad / "preprocessing" / "observation_config.json").write_text(json.dumps(obs_cfg))
 
@@ -346,7 +351,7 @@ def test_advisory_recommendation_type(tmp_path):
     engine.load()
     advisory = engine.run_advisory(OBS)
     rec = advisory["recommendation"]
-    assert rec["type"] == "pid_setpoint_recommendation"
+    assert rec["type"] == "command_setpoint_recommendation"
 
 
 def test_advisory_has_required_fields(tmp_path):

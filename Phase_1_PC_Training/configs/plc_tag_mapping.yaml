@@ -31,12 +31,8 @@ tag_mapping:
     unit: A
     source_method: drive_current
 
-  TEMP_MOT:
-    canonical_name: temp_c
-    scale: 1.0
-    offset: 0.0
-    unit: degC
-    source_method: motor_temp_sensor
+  # [2026-08-04] TEMP_MOT removed — this hardware has no temperature sensor and
+  # temp_c was dropped from the signal set. See REAL_DATASET_FEATURE_SPEC.md §5.
 
   VDC_BUS:
     canonical_name: voltage_v
@@ -47,6 +43,10 @@ tag_mapping:
 
 # Canonical names that are always derived (never read from PLC):
 # - tracking_error_rpm
-# - load_torque_est_nm
-# - setpoint_delta_rpm
+# - accel_rpm_s
+# - power_w
+# - current_lp15_a
+# - current_ripple_a
+# - speed_per_volt_rpm_v
 # - speed_delta_rpm
+# - current_margin_a

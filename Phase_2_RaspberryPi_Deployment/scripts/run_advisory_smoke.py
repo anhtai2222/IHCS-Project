@@ -20,14 +20,32 @@ from Phase_2_RaspberryPi_Deployment.runtime.artifact_loader import (
 from Phase_2_RaspberryPi_Deployment.runtime.inference_engine import InferenceEngine
 
 
+# A real nominal steady-state sample from the bench-rig training set
+# (2026-07-28), not an invented one. Two reasons it must be a real row:
+#
+#  * Scale. The previous constant (1500 RPM, 2.4 A, 48 V) was for the 1.5 kW
+#    servo placeholders. On the calibrated rig — 660 RPM, 0.25 A, 12 V — those
+#    numbers are far outside the training distribution, so the anomaly score
+#    saturates and the advisory blocks for a reason that has nothing to do with
+#    the code under test.
+#  * Completeness. `InferenceEngine._build_feature_vector` substitutes 0.0 for
+#    any feature missing from the observation. After z-scoring, a missing
+#    feature becomes a large negative outlier, so an incomplete observation
+#    manufactures an anomaly on its own. Every entry in
+#    `preprocessing/feature_list.json` must be present here.
 SYNTHETIC_OBSERVATION = {
-    "setpoint_rpm": 1500.0,
-    "speed_rpm": 1488.0,
-    "tracking_error_rpm": 12.0,
-    "current_a": 2.4,
-    "temp_c": 43.2,
-    "voltage_v": 48.1,
-    "load_torque_est_nm": 0.7,
+    "setpoint_rpm": 659.999,
+    "speed_rpm": 651.0,
+    "tracking_error_rpm": 8.999,
+    "current_a": 0.147,
+    "temp_c": 34.6423,
+    "voltage_v": 11.596,
+    "load_torque_est_nm": 0.022,
+    "power_w": 1.7046,
+    "mech_power_w": 1.503,
+    "efficiency_est": 0.8817,
+    "accel_rpm_s": 0.0,
+    "tracking_error_integral_rpm_s": 546.0,
     "pid_output_percent": 62.0,
 }
 

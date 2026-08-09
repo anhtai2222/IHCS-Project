@@ -117,11 +117,11 @@ def test_collect_excitation_data_shapes():
         n_steps=500,
         seed=0,
     )
-    assert X.shape == (3, 500)
+    assert X.shape == (2, 500)   # [speed_rpm, current_lp15_a] since 2026-08-04
     assert U.shape == (1, 500)
-    assert X_plus.shape == (3, 500)
+    assert X_plus.shape == (2, 500)
     assert signal.shape == (500,)
-    assert x_eq.shape == (3,)
+    assert x_eq.shape == (2,)
     assert u_eq.shape == (1,)
 
 
@@ -162,11 +162,11 @@ def test_identify_plant_npz_contents(tmp_path):
         seed=0,
     )
     data = np.load(out, allow_pickle=False)
-    assert data["A"].shape == (3, 3)
-    assert data["B"].shape == (3, 1)
-    assert data["C"].shape == (1, 3)
+    assert data["A"].shape == (2, 2)
+    assert data["B"].shape == (2, 1)
+    assert data["C"].shape == (1, 2)
     assert data["D"].shape == (1, 1)
-    assert data["x_eq"].shape == (3,)
+    assert data["x_eq"].shape == (2,)
     assert data["u_eq"].shape == (1,)
     assert float(data["dt"]) == pytest.approx(0.1)
     meta = json.loads(str(data["identification_metadata"]))

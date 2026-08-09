@@ -1,0 +1,322 @@
+# raw_source_mapping.yaml — bench-rig acquisition CSV → canonical signals
+#
+# [2026-08-08] REWRITTEN for `ai_training_data6.csv` + `ai_training_data7.csv`.
+#
+# These two files SUPERSEDE `ai_training_data4.csv`. They are not a different
+# view of the same acquisition — the file layout, the clock and the command
+# register's scaling all changed, so the previous calibration cannot be carried
+# over. What changed, measured:
+#
+#   1. FORMAT. The file now has a HEADER ROW and SIX columns
+#      (`Time,INA_V,INA_A,INA_W,D120,D8116`). Column order also changed: the
+#      speed feedback is no longer column 1.
+#   2. CLOCK. `Time` is a full absolute wall-clock timestamp with milliseconds
+#      ("2026-08-07 19:18:39.208"), not the elapsed "MM:SS.f" that wrapped every
+#      60 min. There is nothing to unwrap any more.
+#   3. COMMAND CALIBRATION. On `ai_training_data4.csv` register 3204 produced
+#      20.63 V / 809 RPM and the response saturated above register 3314. On
+#      these files register 3200 produces 23.9 V / 964 RPM and the response is
+#      LINEAR over the whole commanded range — the saturation knee is never
+#      reached. The 13 anchors derived from data4 are therefore WRONG here and
+#      have been replaced wholesale.
+#   4. EXCITATION. data4 was ~10 clustered operating-point steps with one level
+#      covering 49.6% of the file. Each of these files is a deliberate
+#      monotonic STAIRCASE SWEEP: register 2780 → 3200 in 1-count steps, held
+#      15 s (file 6) / 26 s (file 7) per step. See `excitation` below — this is
+#      a large improvement in level coverage and a new limitation in direction.
+#   5. NEW CHANNEL `INA_W`, which is NOT independent: INA_W = INA_V * INA_A to
+#      within 5e-5 W (`profile_raw_source.py` flags it automatically). It is
+#      mapped to `null` and never ingested. The canonical `power_w` is computed
+#      by `derive_signals.py` from voltage and current, exactly as before.
+#
+# Both files pass the trainability gate (`profile_raw_source.py` →
+# `temporally_structured: true`); speed acf(1) = 0.9995 / 0.9997.
+#
+# Do not change a number here without re-measuring it against the source CSVs.
+
+source:
+  files:                           # ingested in this order, one run per file
+    - ai_training_data6.csv
+    - ai_training_data7.csv
+  format: wide_headered            # NOTE: these files DO have a header row
+  n_columns: 6
+  time_column: Time
+  time_format: absolute_iso        # "YYYY-MM-DD HH:MM:SS.f" wall clock
+  description: >-
+    Bench conveyor rig: DC motor driven open-loop from a PLC command register
+    (D8116), with speed feedback (D120) and an INA219 power monitor reporting
+    bus voltage, supply current and their product. Two staircase sweeps of the
+    command register recorded back to back on 2026-08-07, 4.79 h in total at a
+    nominal 1 Hz.
+
+# ---------------------------------------------------------------------------
+# Column map, keyed by the header name in the file.
+# ---------------------------------------------------------------------------
+raw_column_mapping:
+  Time:
+    canonical_name: null           # time base, not a signal
+    role: time
+    unit: s
+    note: >-
+      Absolute wall-clock timestamp with milliseconds. Strictly increasing in
+      both files; no rollover handling required. The real timestamps are
+      carried through to the historian, so the 16.6-minute gap between the two
+      files is visible in the data rather than being papered over.
+
+  INA_V:
+    canonical_name: voltage_v
+    plc_tag: VDC_BUS
+    role: measured
+    scale: 1.0
+    offset: 0.0
+    unit: V
+    source_method: motor_terminal_voltage
+    observed: {min: 2.720, max: 24.800, p50: 11.670}
+    note: >-
+      Motor TERMINAL voltage (the realised actuation), not an independent
+      supply rail. corr(voltage_v, speed_rpm) = 0.977. The 24.8 V rail is
+      touched only at the very top of each sweep.
+
+  INA_A:
+    canonical_name: current_a
+    plc_tag: CUR_ACT
+    role: measured
+    scale: 1.0
+    offset: 0.0
+    unit: A
+    source_method: supply_current_shunt
+    observed: {min: 0.0, max: 0.0538, p50: 0.0195}
+    note: >-
+      Still noise-dominated at the native rate (acf(1) = 0.33 / 0.23), the same
+      finding as on data4, so `current_lp15_a` remains a separate derived
+      feature. NOTE the range: this rig now draws at most 54 mA, an order of
+      magnitude below the 0.367 A seen on data4 — see `system_parameters.yaml`
+      for the matching safety-limit change.
+
+  INA_W:
+    canonical_name: null           # DELIBERATELY NOT INGESTED
+    role: redundant
+    unit: W
+    note: >-
+      INA_W == INA_V * INA_A to within 5e-5 W over both files (corr = 1.000000);
+      `profile_raw_source.py` reports the identity independently. Ingesting it
+      would add a third copy of information already carried by two channels and
+      by the derived `power_w`. Excluded on the feature-admission rule in
+      docs/technical/REAL_DATASET_FEATURE_SPEC.md §5.
+
+  D120:
+    canonical_name: speed_rpm
+    plc_tag: SPD_ACT
+    role: measured
+    scale: 1.0                     # register holds RPM directly
+    offset: 0.0
+    unit: rpm
+    source_method: encoder_feedback_register
+    observed: {min: 115.0, max: 993.0, p50: 467.0}
+    note: >-
+      Identity confirmed against the INA219: speed/voltage = 38.53 RPM/V median,
+      consistent with the 39.27 RPM/V measured on data4 from an independent
+      acquisition. The motor never stops in either file (min 115 RPM).
+
+  D8116:
+    canonical_name: cmd_register
+    plc_tag: SPD_SET
+    role: measured
+    scale: 1.0                     # kept in raw counts; see command_calibration
+    offset: 0.0
+    unit: count
+    source_method: plc_command_register
+    observed: {min: 2780.0, max: 3200.0, n_distinct: 420}
+    note: >-
+      NOT an RPM setpoint. This register commands motor VOLTAGE (duty). Over the
+      commanded range it is very nearly linear — V = 0.0512*reg - 140.5,
+      r = 0.97 — with no rail saturation, unlike data4. Use
+      `command_calibration` below rather than any single linear scale.
+
+# ---------------------------------------------------------------------------
+# Command register -> plant units. RE-MEASURED from ai_training_data6.csv +
+# ai_training_data7.csv combined (transients excluded: 5 s after every register
+# change; 12 641 settled samples). Anchors are the per-bin MEDIAN over 10-count
+# register bins, keeping only bins with >= 10 settled samples.
+#
+# Bin width 10 (43 anchors) rather than data4's 13 hand-picked levels: the sweep
+# visits 420 distinct register values, so a coarse anchor set would quantise a
+# genuinely continuous command curve into visible steps and inject a sawtooth
+# into `tracking_error_rpm`.
+#
+# `speed_rpm` is the empirical operating point used to build the canonical
+# `setpoint_rpm` signal. `voltage_v` is the actuation the MPC advises.
+# ---------------------------------------------------------------------------
+command_calibration:
+  method: piecewise_linear_lookup
+  interpolate: linear              # values between anchors; clamp outside
+  settle_exclusion_s: 5
+  min_anchor_samples: 10
+  bin_width_counts: 10
+  monotonic_repair: isotonic       # see known_limitations
+  saturation_knee_register: null   # NOT REACHED on these files (data4: 3314)
+  saturation_voltage_v: 24.8       # rail; touched only at the top of the sweep
+  saturation_speed_rpm: null
+  rpm_per_volt: 38.5311            # median over settled samples with V > 1
+
+  anchors:
+    #  register   speed_rpm   voltage_v   n_settled_samples
+    - {register: 2785, speed_rpm: 130.0, voltage_v: 3.790,  n: 265}
+    - {register: 2795, speed_rpm: 130.0, voltage_v: 3.790,  n: 130}
+    - {register: 2805, speed_rpm: 149.0, voltage_v: 3.834,  n: 164}
+    - {register: 2815, speed_rpm: 155.0, voltage_v: 4.060,  n: 284}
+    - {register: 2825, speed_rpm: 165.0, voltage_v: 4.526,  n: 310}
+    - {register: 2835, speed_rpm: 178.0, voltage_v: 4.970,  n: 310}
+    - {register: 2845, speed_rpm: 198.5, voltage_v: 5.402,  n: 310}
+    - {register: 2855, speed_rpm: 221.0, voltage_v: 5.866,  n: 310}
+    - {register: 2865, speed_rpm: 234.0, voltage_v: 6.216,  n: 310}
+    - {register: 2875, speed_rpm: 256.0, voltage_v: 6.962,  n: 310}
+    - {register: 2885, speed_rpm: 278.0, voltage_v: 7.547,  n: 310}
+    - {register: 2895, speed_rpm: 278.0, voltage_v: 7.547,  n: 309}
+    - {register: 2905, speed_rpm: 301.0, voltage_v: 7.838,  n: 310}
+    - {register: 2915, speed_rpm: 321.0, voltage_v: 8.288,  n: 309}
+    - {register: 2925, speed_rpm: 332.0, voltage_v: 8.828,  n: 310}
+    - {register: 2935, speed_rpm: 360.0, voltage_v: 9.386,  n: 310}
+    - {register: 2945, speed_rpm: 370.0, voltage_v: 9.628,  n: 309}
+    - {register: 2955, speed_rpm: 381.0, voltage_v: 10.168, n: 310}
+    - {register: 2965, speed_rpm: 418.0, voltage_v: 10.650, n: 310}
+    - {register: 2975, speed_rpm: 423.0, voltage_v: 10.898, n: 310}
+    - {register: 2985, speed_rpm: 437.0, voltage_v: 11.536, n: 309}
+    - {register: 2995, speed_rpm: 461.0, voltage_v: 11.776, n: 310}
+    - {register: 3005, speed_rpm: 484.0, voltage_v: 12.596, n: 310}
+    - {register: 3015, speed_rpm: 501.0, voltage_v: 12.826, n: 310}
+    - {register: 3025, speed_rpm: 532.0, voltage_v: 13.500, n: 310}
+    - {register: 3035, speed_rpm: 547.0, voltage_v: 13.940, n: 310}
+    - {register: 3045, speed_rpm: 571.0, voltage_v: 14.976, n: 310}
+    - {register: 3055, speed_rpm: 601.0, voltage_v: 15.258, n: 310}
+    - {register: 3065, speed_rpm: 618.0, voltage_v: 15.900, n: 310}
+    - {register: 3075, speed_rpm: 648.0, voltage_v: 16.348, n: 309}
+    - {register: 3085, speed_rpm: 693.0, voltage_v: 17.494, n: 310}
+    - {register: 3095, speed_rpm: 733.0, voltage_v: 18.236, n: 310}
+    - {register: 3105, speed_rpm: 757.0, voltage_v: 19.020, n: 310}
+    - {register: 3115, speed_rpm: 812.0, voltage_v: 19.918, n: 310}
+    - {register: 3125, speed_rpm: 832.5, voltage_v: 20.796, n: 310}
+    - {register: 3135, speed_rpm: 840.0, voltage_v: 20.800, n: 306}
+    - {register: 3145, speed_rpm: 868.0, voltage_v: 21.666, n: 310}
+    - {register: 3155, speed_rpm: 883.0, voltage_v: 22.317, n: 310}
+    - {register: 3165, speed_rpm: 897.5, voltage_v: 22.317, n: 310}
+    - {register: 3175, speed_rpm: 917.0, voltage_v: 23.180, n: 309}
+    - {register: 3185, speed_rpm: 939.0, voltage_v: 23.642, n: 308}
+    - {register: 3195, speed_rpm: 955.0, voltage_v: 23.939, n: 309}
+    - {register: 3205, speed_rpm: 964.0, voltage_v: 23.939, n: 31}
+
+  known_limitations:
+    - >-
+      The speed anchors came out MONOTONIC in the register with no repair at all
+      (0 of 43 adjusted) — a real improvement over data4, where the plateau
+      levels were non-monotonic. Eight voltage anchors needed a small isotonic
+      adjustment (max 0.199 V) to remove median tie-breaking inversions inside
+      adjacent bins; that is a rounding-scale correction, not a model.
+    - >-
+      Registers 2785-2815 rest on short dwells at the very start of each sweep
+      (n = 130-284 settled samples versus ~310 elsewhere) and carry the widest
+      scatter (speed sd up to 31 RPM). The lowest bin is where the motor is
+      closest to stall and least repeatable.
+    - >-
+      The commanded range is 2780-3200 ONLY. data4 reached 3854. Anchors are
+      clamped outside the range, so any future acquisition that commands above
+      3200 will be silently flattened to 964 RPM — re-measure before trusting
+      this file on a wider sweep.
+    - >-
+      Zero-command never occurs in either file (`D8116` min = 2780, `D120`
+      min = 115 RPM). The despike rule below is therefore a no-op here; it is
+      retained because it costs nothing and the next acquisition may stop.
+    - >-
+      [TBD] Confirm against the drive's scaling parameter at commissioning, and
+      explain why it differs from data4's. OPEN_QUESTIONS #33, #39.
+
+# ---------------------------------------------------------------------------
+# Ingestion rules. Applied by `preprocessing/ingest_bench_csv.py` IN THIS ORDER.
+# ---------------------------------------------------------------------------
+ingestion:
+  unwrap_timestamp: false          # absolute clock; nothing to unwrap
+  resample_period_s: 1.0           # native median 1.00 s; never upsample
+  resample_method: bin_mean        # cmd_register uses bin_median (integer level)
+  max_fill_gap_s: 5.0              # forward-fill shorter gaps, drop longer ones
+  # start_time_utc is no longer used: the files carry real wall-clock times.
+
+  register_despike:
+    # A zero-command run shorter than `max_glitch_s` while the motor is still
+    # turning is a register READ GLITCH, not a stop. No such run exists in these
+    # two files (no zeros at all), so this repairs nothing here.
+    enabled: true
+    max_glitch_s: 5.0
+    speed_still_turning_rpm: 100.0
+    replace_with: previous_held_value
+    quality_flag: 2                # repaired samples are marked, not hidden
+
+# ---------------------------------------------------------------------------
+# Acquisition characteristics measured from the source files.
+# `profile_raw_source.py` regenerates these into
+# reports/raw_feature_profile_d{6,7}.json — if the two disagree, the report wins.
+# ---------------------------------------------------------------------------
+acquisition:
+  segments:
+    - file: ai_training_data6.csv
+      n_rows_raw: 6267
+      start_utc: "2026-08-07T19:18:39.208"
+      end_utc: "2026-08-07T21:03:54.386"
+      duration_h: 1.754
+      native_period_s: {min: 0.021, p50: 1.0, p99: 1.492, max: 26.585}
+      gaps_over_2s: {count: 6, total_lost_s: 49.6}
+      dwell_s_per_step: 15
+    - file: ai_training_data7.csv
+      n_rows_raw: 10523
+      start_utc: "2026-08-07T21:20:31.358"
+      end_utc: "2026-08-08T00:22:50.279"
+      duration_h: 3.039
+      native_period_s: {min: 0.021, p50: 1.0, p99: 1.493, max: 212.034}
+      gaps_over_2s: {count: 25, total_lost_s: 418.6}
+      dwell_s_per_step: 26
+
+  inter_segment_gap_s: 997         # 16.6 min between the end of 6 and start of 7
+  n_rows_raw_total: 16790
+  duration_h_total: 4.793
+
+  temporal_structure:              # the trainability gate — both files PASS
+    ai_training_data6.csv:
+      speed_rpm:    {acf1: 0.9995, acf10: 0.9954, acf100: 0.9540}
+      voltage_v:    {acf1: 0.9572, acf10: 0.9536, acf100: 0.9138}
+      cmd_register: {acf1: 0.9995, acf10: 0.9951, acf100: 0.9517}
+      current_a:    {acf1: 0.3345, acf10: 0.3364, acf100: 0.3484}
+    ai_training_data7.csv:
+      speed_rpm:    {acf1: 0.9997, acf10: 0.9975, acf100: 0.9750}
+      voltage_v:    {acf1: 0.9512, acf10: 0.9512, acf100: 0.9278}
+      cmd_register: {acf1: 0.9997, acf10: 0.9970, acf100: 0.9695}
+      current_a:    {acf1: 0.2321, acf10: 0.2436, acf100: 0.2207}
+
+  excitation:
+    shape: monotonic_staircase_ramp
+    n_distinct_register_values: {ai_training_data6.csv: 420, ai_training_data7.csv: 414}
+    n_transitions: {ai_training_data6.csv: 419, ai_training_data7.csv: 413}
+    step_sizes_counts: {ai_training_data6.csv: [1, 2], ai_training_data7.csv: [1, 8]}
+    n_down_steps: 0                # <-- see the warning
+    dominant_level_share: 0.0025   # data4: 0.496
+    improvement_over_data4: >-
+      Level coverage is transformed. Every register bin from 2780 to 3200 holds
+      ~310 settled samples instead of one level holding half the file, so the
+      static gain map is now measured across the whole operating range rather
+      than extrapolated from a handful of anchors.
+    warning: >-
+      Both sweeps are strictly MONOTONIC UP: 832 register transitions and NOT
+      ONE of them is a decrease. The plant is therefore only ever observed
+      accelerating. A linear state-space fit will be identified from
+      acceleration transients alone, and the identified A, B describe
+      deceleration only by the assumption of linearity — an assumption this
+      data cannot test. Friction and load torque are not symmetric on a real
+      conveyor, so expect the model to be optimistic on the way down.
+      The next acquisition MUST include down-steps (or a PRBS). DATASET_ISSUES
+      [2026-08-08], OPEN_QUESTIONS #40.
+
+# ---------------------------------------------------------------------------
+# NOTE: the `synthesis:` block that used to live here was DELETED on
+# 2026-08-04 and has not returned. Trajectories are not generated. Synthetic
+# faults survive in exactly one place — `evaluation/inject_eval_faults.py`,
+# which overlays them on the REAL held-out baseline purely to score detection.
+# See DECISION_LOG.md [2026-08-04] and [2026-08-08].
+# ---------------------------------------------------------------------------

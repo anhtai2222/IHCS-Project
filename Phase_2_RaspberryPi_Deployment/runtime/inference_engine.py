@@ -19,6 +19,9 @@ with ``block_reason`` set; never propagate a stale recommendation.
 
 from __future__ import annotations
 
+import time
+from collections import deque
+
 from datetime import datetime, timezone
 
 import numpy as np
@@ -39,6 +42,11 @@ class InferenceEngine:
         self._loader = artifact_loader
         self._manifest = artifact_loader.manifest
         self._feature_list: list[str] = []
+        # Rolling window for the anomaly model, plus the rate limiter that keeps
+        # it at the training sample period.
+        self._anomaly_history: deque = deque()
+        self._anomaly_last_ts: float | None = None
+        self._anomaly_period_s: float = 1.0
         self._scaler_params: dict = {}
         self._anomaly_window_config: dict = {}
         self._anomaly_thresholds: dict = {}
@@ -57,6 +65,7 @@ class InferenceEngine:
             self._loader.load_json("preprocessing/feature_list.json")
         )
         self._scaler_params = self._loader.load_json("preprocessing/scaler.json")
+        self._rpm_per_volt = self._load_rpm_per_volt()
 
         try:
             self._anomaly_window_config = self._loader.load_json("lstm_anomaly/window_config.json")
@@ -67,6 +76,9 @@ class InferenceEngine:
             self._anomaly_thresholds = self._loader.load_json("lstm_anomaly/thresholds.json")
         except FileNotFoundError:
             self._anomaly_thresholds = {}
+
+        # Must run AFTER window_config is loaded — it sizes the deque from it.
+        self._init_anomaly_window()
 
         # Build scaler arrays once so _build_feature_vector() doesn't re-allocate per call
         n = len(self._feature_list)
@@ -127,17 +139,30 @@ class InferenceEngine:
 
         # MPC recommendation
         current_setpoint = float(observation.get("setpoint_rpm", 0.0))
-        x0 = np.array([
-            float(observation.get("speed_rpm", 0.0)),
-            float(observation.get("current_a", 0.0)),
-            float(observation.get("temp_c", 0.0)),
-        ], dtype=np.float64)
+
+        # Build x0 from the plant model's OWN state names rather than a fixed
+        # triple. The plant became 2-state on 2026-08-04 (`temp_c` dropped — no
+        # sensor exists; raw `current_a` replaced by the filtered
+        # `current_lp15_a`), and hard-coding the layout here silently
+        # mis-assigns axes the moment the model changes.
+        x0 = np.array(
+            [self._observe_state(observation, name)
+             for name in self._mpc.state_names],
+            dtype=np.float64,
+        )
+
+        # The manipulated variable is the applied voltage: this rig is open loop
+        # (see mpc_contract.md). `u_prev` must therefore be the last applied
+        # voltage, not the speed setpoint.
+        u_prev = float(
+            observation.get(self._mpc.input_names[0],
+                            observation.get("voltage_v", 0.0))
+        )
         # The reference is whatever speed the operator has currently commanded —
         # the MPC's job is to take a smooth path TO that reference while
-        # respecting current and temperature constraints. In v1 the reference
-        # is the current setpoint; M4 may extend to operator-supplied targets.
+        # respecting the current constraint.
         r_ref = current_setpoint
-        mpc_result = self._mpc.compute(x0=x0, r=r_ref, u_prev=current_setpoint)
+        mpc_result = self._mpc.compute(x0=x0, r=r_ref, u_prev=u_prev)
 
         mpc_status = mpc_result["status"]
         mpc_block_reason = mpc_result["block_reason"]
@@ -145,7 +170,7 @@ class InferenceEngine:
         # --- Invariant 15: MPC infeasibility → fail-safe ---
         if mpc_block_reason is not None:
             recommendation = {
-                "type": "pid_setpoint_recommendation",
+                "type": "command_setpoint_recommendation",
                 "recommended_delta_setpoint_rpm": None,
                 "recommended_setpoint_rpm": None,
                 "confidence": 0.0,
@@ -153,9 +178,16 @@ class InferenceEngine:
             }
             envelope_state = "blocked"
         else:
-            # MPC produced an absolute setpoint; convert to delta for the
-            # advisory contract.
-            raw_setpoint = float(mpc_result["u_next"])
+            # The MPC's manipulated variable is VOLTAGE (this rig is open
+            # loop). The advisory contract, the safety envelope and the operator
+            # all speak RPM, so convert once, here, using the calibrated gain.
+            #
+            # [2026-08-05] Before this, `u_next` went straight into
+            # `recommended_setpoint_rpm`. That silently reported a voltage as a
+            # speed: at the rig's operating point it published "660 RPM" for
+            # 22 V, and the safety envelope then clipped a number that never
+            # meant RPM in the first place.
+            raw_setpoint = float(mpc_result["u_next"]) * self._rpm_per_volt
             raw_delta = raw_setpoint - current_setpoint
 
             envelope_result = self._safety_envelope.apply(
@@ -167,7 +199,7 @@ class InferenceEngine:
 
             if envelope_state == "blocked":
                 recommendation = {
-                    "type": "pid_setpoint_recommendation",
+                    "type": "command_setpoint_recommendation",
                     "recommended_delta_setpoint_rpm": None,
                     "recommended_setpoint_rpm": None,
                     "confidence": 0.0,
@@ -175,7 +207,7 @@ class InferenceEngine:
                 }
             else:
                 recommendation = {
-                    "type": "pid_setpoint_recommendation",
+                    "type": "command_setpoint_recommendation",
                     "recommended_delta_setpoint_rpm": round(
                         envelope_result["delta_setpoint_rpm"], 4),
                     "recommended_setpoint_rpm": round(
@@ -190,7 +222,10 @@ class InferenceEngine:
             "system_id": "ihcs_servo_conveyor",
             "current_state": {k: observation.get(k) for k in [
                 "setpoint_rpm", "speed_rpm", "tracking_error_rpm",
-                "current_a", "temp_c", "voltage_v", "load_torque_est_nm",
+                # [2026-08-05] temp_c / load_torque_est_nm removed from the
+                # signal set; reporting them here only ever emitted null.
+                "current_a", "current_lp15_a", "voltage_v",
+                "speed_per_volt_rpm_v",
             ]},
             "recommendation": recommendation,
             "model_evidence": {
@@ -224,6 +259,44 @@ class InferenceEngine:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _load_rpm_per_volt(self) -> float:
+        """Gain converting the MPC's voltage command to operator-facing RPM.
+
+        Measured from the acquisition file (39.2742 RPM/V, CV 4.6%) and shipped
+        in the artifact so the runtime never hard-codes a plant constant. A
+        missing value is fatal rather than defaulted: silently assuming 1.0
+        would publish volts as RPM, which is exactly the bug this replaced.
+        """
+        try:
+            params = self._loader.load_json("preprocessing/system_parameters.json")
+        except FileNotFoundError as e:
+            raise RuntimeError(
+                "artifact has no preprocessing/system_parameters.json; cannot "
+                "convert the MPC voltage command to RPM"
+            ) from e
+        value = (params.get("motor") or {}).get("rpm_per_volt")
+        if value is None:
+            raise RuntimeError(
+                "artifact system_parameters.json has no motor.rpm_per_volt; "
+                "cannot convert the MPC voltage command to RPM"
+            )
+        return float(value)
+
+    @staticmethod
+    def _observe_state(observation: dict, name: str) -> float:
+        """Read one plant state from the observation, tolerating known aliases.
+
+        `current_lp15_a` is the filtered current the plant model was identified
+        on. A caller that only has the raw channel still gets a sane value
+        rather than a silent 0.0, which would tell the MPC the motor draws no
+        current at all.
+        """
+        if name in observation:
+            return float(observation[name])
+        if name == "current_lp15_a" and "current_a" in observation:
+            return float(observation["current_a"])
+        return 0.0
+
     def _build_feature_vector(self, observation: dict[str, float]) -> np.ndarray:
         if not self._feature_list:
             return np.zeros((1,), dtype=np.float32)
@@ -237,21 +310,89 @@ class InferenceEngine:
             return (raw - self._scaler_data_min) / self._scaler_data_range
         return raw
 
+    def observe(self, observation: dict, ts: float | None = None) -> bool:
+        """Admit one telemetry sample into the anomaly window.
+
+        Call this at the POLL rate, not the advisory rate. The two differ: the
+        HMI polls hardware every 0.5 s but runs an advisory every 5 s, so
+        building the window inside run_advisory() would make 49 steps span
+        245 s instead of the 49 s the model was trained on — the window would
+        describe a completely different timescale of behaviour.
+
+        Samples are admitted at the training period and the rest dropped, so the
+        window always covers the same wall-clock span whatever the poll rate.
+        Returns True if the sample was admitted.
+        """
+        now = time.monotonic() if ts is None else float(ts)
+        if (self._anomaly_last_ts is not None
+                and (now - self._anomaly_last_ts) < self._anomaly_period_s * 0.98):
+            return False
+        self._anomaly_last_ts = now
+        self._anomaly_history.append(self._build_feature_vector(observation))
+        return True
+
+    def _init_anomaly_window(self) -> None:
+        """Size the rolling window and learn the training sample period.
+
+        The period comes from the artifact's own `system_parameters.json`
+        (`sampling.resample_period_ms`), so a model trained at a different rate
+        does not silently get fed at the wrong one.
+        """
+        window_size = int(self._anomaly_window_config.get("window_size", 49))
+        self._anomaly_history = deque(maxlen=window_size + 1)
+        period_s = 1.0
+        try:
+            params = self._loader.load_json("preprocessing/system_parameters.json")
+            ms = (params.get("sampling") or {}).get("resample_period_ms")
+            if ms:
+                period_s = float(ms) / 1000.0
+        except (FileNotFoundError, ValueError, TypeError):
+            pass
+        self._anomaly_period_s = period_s if period_s > 0 else 1.0
+
     def _compute_anomaly_score(self, feature_vec: np.ndarray) -> float | None:
         if not _ORT_AVAILABLE or self._anomaly_session is None:
             return None
 
-        window_size = self._anomaly_window_config.get("window_size", 50)
-        n_features = len(self._feature_list) if self._feature_list else feature_vec.shape[0]
+        window_size = self._anomaly_window_config.get("window_size", 49)
 
-        window = np.tile(feature_vec, (window_size, 1)).reshape(
-            1, window_size, n_features).astype(np.float32)
+        # [2026-08-05] Use a REAL rolling window.
+        #
+        # This previously did `np.tile(feature_vec, (window_size, 1))` — it
+        # repeated the current sample 49 times and asked the model to predict
+        # the next step from 49 identical steps. That discards every bit of
+        # temporal information, which is the entire reason the model is an LSTM,
+        # and it is not the input distribution the thresholds were calibrated
+        # on: `warning_threshold` is the 95th percentile of reconstruction error
+        # over REAL 49-step windows from the validation split. A tiled window is
+        # a state the plant never occupies, so the two numbers were not
+        # comparable.
+        #
+        # Sampling rate matters here. The model was trained at 1 Hz; the HMI
+        # polls at 2 Hz. Appending every poll would make a 49-step window span
+        # 24.5 s instead of 49 s and change what "one step ahead" means, so
+        # samples are admitted at the training period and the rest are dropped.
+        # Seed the window from this call if nobody is calling observe(). A
+        # caller that only ever calls run_advisory() still works — the window
+        # just fills at the advisory rate — but observe() is the correct path.
+        if not self._anomaly_history:
+            self._anomaly_last_ts = time.monotonic()
+            self._anomaly_history.append(feature_vec.astype(np.float32))
+
+        if len(self._anomaly_history) <= window_size:
+            # Not enough history yet. Returning None is honest — the advisory
+            # renders it as "no data" — where a fabricated score would either
+            # raise a false alarm or, worse, silently assert normality.
+            return None
+
+        window = np.stack(list(self._anomaly_history))       # (w+1, n_feat)
+        inputs = window[:-1][None, :, :].astype(np.float32)
+        target = window[-1]
         input_name = self._anomaly_session.get_inputs()[0].name
         try:
-            outputs = self._anomaly_session.run(None, {input_name: window})
-            reconstruction = outputs[0]
-            mse = float(np.mean((window - reconstruction) ** 2))
-            return mse
+            outputs = self._anomaly_session.run(None, {input_name: inputs})
+            pred = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
+            return float(np.mean((pred - target) ** 2))
         except Exception:
             return None
 

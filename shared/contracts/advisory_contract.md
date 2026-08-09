@@ -17,12 +17,12 @@ Defines the required format for advisory JSON output produced by Phase 2.
     "speed_rpm": 1488,
     "tracking_error_rpm": 12,
     "current_a": 2.4,
-    "temp_c": 43.2,
-    "voltage_v": 48.1,
-    "load_torque_est_nm": 0.7
+    "voltage_v": 24.79,
+    "current_lp15_a": 0.029,
+    "speed_per_volt_rpm_v": 39.2
   },
   "recommendation": {
-    "type": "pid_setpoint_recommendation",
+    "type": "command_setpoint_recommendation",
     "recommended_delta_setpoint_rpm": -50,
     "recommended_setpoint_rpm": 1450,
     "confidence": 0.82
@@ -53,6 +53,35 @@ Defines the required format for advisory JSON output produced by Phase 2.
 ```
 
 ---
+
+## Semantics of the recommendation [2026-08-04]
+
+The MPC advises **the drive command** — on the current bench hardware that is
+the PLC command register, which sets motor **voltage/duty**, not a speed
+setpoint tracked by a PID.
+
+This wording changed because the acquisition file shows no closed speed loop
+operating: terminal voltage is constant within each register level and speed
+follows it at 39.27 RPM/V (corr = 0.994). Describing the output as a "PID
+setpoint" claimed a controller that is not present in the data.
+
+**Wire-format field names are deliberately unchanged**
+(`recommended_delta_setpoint_rpm`, `recommended_setpoint_rpm`). They are the
+published schema that Phase 2, the artifact manifest and the safety tests all
+key on, and renaming them is a coordinated change with no functional benefit —
+the quantity is still "how far to move the command, expressed in the plant units
+the operator reads". `type` moved from `pid_setpoint_recommendation` to
+`command_setpoint_recommendation` because that string is descriptive rather than
+structural. A full rename is tracked in OPEN_QUESTIONS #36.
+
+Two consequences a reader must not miss:
+
+- `tracking_error_rpm` in `model_evidence`/observations is now the deviation
+  from the commanded level's **measured steady-state operating point**, not a
+  servo error.
+- `mpc_slack_violation_temp_c` is **`null`** on hardware without a temperature
+  sensor (the present case), not `0`. Zero would assert "no violation" of a
+  constraint that does not exist.
 
 ## Required Fields
 

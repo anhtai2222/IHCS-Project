@@ -19,15 +19,33 @@ setpoint deltas. Replaces the PPO advisor as of 2026-05-17 (see `DECISION_LOG.md
 
 ## State, Input, Output
 
-**State `x ∈ R^n`** (n = 3 in v1):
+**State `x ∈ R^n`** (n = 2 as of 2026-08-04):
 | Index | Symbol | Unit | Source signal |
 |-------|--------|------|---------------|
 | 0 | speed | rpm | `speed_rpm` |
-| 1 | current | A | `current_a` |
-| 2 | temp | °C | `temp_c` |
+| 1 | current (filtered) | A | `current_lp15_a` |
 
-**Input `u ∈ R^m`** (m = 1 in v1):
-- `u_k = setpoint_rpm` (or `Δsetpoint_rpm` if incremental formulation is chosen at M2)
+**Input `u ∈ R^m`** (m = 1):
+- `u_k = voltage_v` — the applied motor terminal voltage.
+
+> **[2026-08-04] This changed from `x = [speed_rpm, current_a, temp_c]`,
+> `u = setpoint_rpm`.** Three measured facts forced it
+> (`docs/technical/REAL_DATASET_FEATURE_SPEC.md`):
+>
+> 1. **No temperature sensor exists.** The I²R estimate standing in for `temp_c`
+>    moves 0.54 °C across an entire 7.70 h run — the third mode was fitting
+>    numerical noise, not thermal dynamics.
+> 2. **Raw `current_a` is not identifiable.** acf(1) = 0.205 at the native rate:
+>    it is dominated by measurement noise. The 15 s trailing mean
+>    (`current_lp15_a`, acf(1) = 0.986) is the signal that has dynamics.
+> 3. **The rig is open loop.** The PLC command register sets motor voltage and
+>    speed follows it at 39.27 RPM/V (corr = 0.994). There is no PID tracking a
+>    speed setpoint, so the manipulated variable is the voltage command.
+>
+> `mpc_controller.py` resolves these indices **by name** from the plant model's
+> metadata and still supports a thermal state when one is present
+> (`has_temp_constraint`), so a future rig with a real temperature sensor needs
+> no code change — only a re-identified plant model.
 
 **Output `y = C·x`**: tracking variable for the cost. In v1, `y = speed`.
 
@@ -179,7 +197,7 @@ Each file is checksummed in `checksums.sha256` and verified at load time by
 ## Runtime Contract (per advisory tick)
 
 1. `inference_engine.py` builds the current state vector `x_0` from the observation
-   dict (reads `speed_rpm`, `current_a`, `temp_c`).
+   dict (reads `speed_rpm`, `current_lp15_a`).
 2. Reads the reference `r` from `observation["setpoint_rpm"]` (the operator's commanded
    setpoint, unchanged unless the operator approved a previous advisory).
 3. Calls `mpc_controller.compute(x_0, r, u_prev)` →
@@ -207,7 +225,8 @@ each tick takes ~5–20 ms by itself.
 - `mpc_solve_ms` (float): wall-clock solve time in milliseconds.
 - `mpc_slack_violation_current_a` (float, 0 if no violation): magnitude of
   ε_I at the first prediction step.
-- `mpc_slack_violation_temp_c` (float, 0 if no violation): magnitude of ε_T at the
+- `mpc_slack_violation_temp_c` (float, 0 if no violation, **`null` when the plant
+  has no thermal state — the case since 2026-08-04**): magnitude of ε_T at the
   first prediction step.
 
 **Unchanged**: `lstm_anomaly_score`, `anomaly_threshold`, and all `safety.*` fields.
